@@ -1,0 +1,158 @@
+import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { createInvitationSchema, grantableRoles, INVITE_TTL_DAYS, ROLE_LABEL, ROLE_RANK } from '@muster/shared';
+import type { AppEnv, Deps } from '../../context';
+import { invitations, memberships, organizations, users } from '../../db/schema';
+import { randomToken, sha256 } from '../../lib/crypto';
+import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
+import { validate } from '../../lib/validate';
+import { requireAuth, requireMember } from '../../middleware/auth';
+
+const inviteLink = (deps: Deps, token: string) => `${deps.config.appUrl}/invite/${token}`;
+const maskEmail = (e: string) => e.replace(/^(.)(.*)(@.*)$/, (_, a: string, b: string, d: string) => a + '•'.repeat(Math.min(b.length, 6)) + d);
+
+/** Conditions for an invitation that can still be used. */
+const usable = (now: Date) => and(
+  isNull(invitations.revokedAt),
+  gt(invitations.expiresAt, now),
+  or(and(eq(invitations.kind, 'email'), isNull(invitations.acceptedAt)), eq(invitations.kind, 'link')),
+  or(isNull(invitations.maxUses), lt(invitations.useCount, invitations.maxUses)),
+);
+
+/** /o/:slug/invitations — creating, listing and revoking invitations (FR-1.4). Supervisors and above. */
+export const orgInvitationRoutes = (deps: Deps) =>
+  new Hono<AppEnv>()
+    .use('*', requireAuth(deps), requireMember(deps, 'supervisor'))
+    .get('/', async (c) => {
+      const { org, membership } = c.var.member;
+      const seeAll = ROLE_RANK[membership.role] >= ROLE_RANK.admin;
+      const rows = await deps.db
+        .select({
+          id: invitations.id, kind: invitations.kind, email: invitations.email, role: invitations.role,
+          useCount: invitations.useCount, expiresAt: invitations.expiresAt, createdAt: invitations.createdAt,
+          invitedByName: users.fullName,
+        })
+        .from(invitations)
+        .innerJoin(memberships, eq(memberships.id, invitations.invitedBy))
+        .innerJoin(users, eq(users.id, memberships.userId))
+        .where(and(eq(invitations.orgId, org.id), usable(new Date()), seeAll ? undefined : eq(invitations.invitedBy, membership.id)))
+        .orderBy(desc(invitations.createdAt))
+        .limit(200);
+      return c.json({ invitations: rows });
+    })
+
+    .post('/', validate('json', createInvitationSchema), async (c) => {
+      const { org, membership } = c.var.member;
+      const input = c.req.valid('json');
+      if (!grantableRoles(membership.role).includes(input.role)) {
+        throw forbidden(`You can invite people as: ${grantableRoles(membership.role).map((r) => ROLE_LABEL[r]).join(', ')}`);
+      }
+      if (deps.limits.invite.isLimited(membership.id)) throw new AppError(429, 'RATE_LIMITED', 'Too many invitations in the last hour');
+      deps.limits.invite.hit(membership.id);
+
+      const email = input.kind === 'email' ? input.email! : null;
+      if (email) {
+        const [existing] = await deps.db.select({ id: memberships.id }).from(memberships)
+          .innerJoin(users, eq(users.id, memberships.userId))
+          .where(and(eq(memberships.orgId, org.id), eq(users.email, email))).limit(1);
+        if (existing) throw conflict('This person is already a member', { email: 'Already a member' });
+      }
+
+      const token = randomToken();
+      const expiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 3600_000);
+      const invitation = await deps.db.transaction(async (tx) => {
+        // Re-inviting the same email replaces the previous open invitation.
+        if (email) {
+          await tx.update(invitations).set({ revokedAt: new Date() }).where(and(
+            eq(invitations.orgId, org.id), eq(invitations.email, email), eq(invitations.kind, 'email'),
+            isNull(invitations.acceptedAt), isNull(invitations.revokedAt),
+          ));
+        }
+        const [row] = await tx.insert(invitations).values({
+          orgId: org.id, kind: input.kind, email, role: input.role, tokenHash: sha256(token),
+          invitedBy: membership.id, maxUses: input.kind === 'email' ? 1 : null, expiresAt,
+        }).returning({ id: invitations.id, kind: invitations.kind, email: invitations.email, role: invitations.role, expiresAt: invitations.expiresAt });
+        return row!;
+      });
+
+      const link = inviteLink(deps, token);
+      if (email) {
+        const [inviter] = await deps.db.select({ fullName: users.fullName }).from(users).where(eq(users.id, c.var.auth.userId)).limit(1);
+        await deps.mailer.send({
+          to: email,
+          subject: `${inviter?.fullName ?? 'A colleague'} invited you to ${org.name} on Muster`,
+          text: `You have been invited to join ${org.name} on Muster as ${ROLE_LABEL[input.role]}.\n\nAccept: ${link}\n\nThe invitation expires in ${INVITE_TTL_DAYS} days.`,
+          link,
+        });
+      }
+      return c.json({ invitation, link }, 201);
+    })
+
+    .delete('/:id', async (c) => {
+      const { org, membership } = c.var.member;
+      const seeAll = ROLE_RANK[membership.role] >= ROLE_RANK.admin;
+      const [row] = await deps.db.update(invitations).set({ revokedAt: new Date() })
+        .where(and(
+          eq(invitations.id, c.req.param('id')), eq(invitations.orgId, org.id), isNull(invitations.revokedAt),
+          seeAll ? undefined : eq(invitations.invitedBy, membership.id),
+        ))
+        .returning({ id: invitations.id });
+      if (!row) throw notFound('Invitation not found');
+      return c.json({ ok: true });
+    });
+
+/** /invitations/:token — preview (public) and accept (signed in) (FR-1.5). */
+export const publicInvitationRoutes = (deps: Deps) =>
+  new Hono<AppEnv>()
+    .get('/:token', async (c) => {
+      const [row] = await deps.db
+        .select({
+          kind: invitations.kind, email: invitations.email, role: invitations.role, expiresAt: invitations.expiresAt,
+          orgName: organizations.name, orgSlug: organizations.slug, invitedByName: users.fullName,
+        })
+        .from(invitations)
+        .innerJoin(organizations, eq(organizations.id, invitations.orgId))
+        .innerJoin(memberships, eq(memberships.id, invitations.invitedBy))
+        .innerJoin(users, eq(users.id, memberships.userId))
+        .where(and(eq(invitations.tokenHash, sha256(c.req.param('token'))), usable(new Date())))
+        .limit(1);
+      if (!row) throw new AppError(404, 'TOKEN_INVALID', 'This invitation is invalid, used or expired');
+      return c.json({ invitation: { ...row, email: row.email ? maskEmail(row.email) : null } });
+    })
+
+    .post('/:token/accept', requireAuth(deps), async (c) => {
+      const { userId } = c.var.auth;
+      const now = new Date();
+      const result = await deps.db.transaction(async (tx) => {
+        const [inv] = await tx.select().from(invitations)
+          .where(and(eq(invitations.tokenHash, sha256(c.req.param('token'))), usable(now)))
+          .for('update')
+          .limit(1);
+        if (!inv) throw new AppError(404, 'TOKEN_INVALID', 'This invitation is invalid, used or expired');
+        const [[user], [org]] = await Promise.all([
+          tx.select().from(users).where(eq(users.id, userId)).limit(1),
+          tx.select({ name: organizations.name, slug: organizations.slug }).from(organizations).where(eq(organizations.id, inv.orgId)).limit(1),
+        ]);
+        if (!user || !org) throw notFound();
+        if (inv.kind === 'email' && inv.email !== user.email) {
+          throw forbidden(`This invitation was sent to ${maskEmail(inv.email!)}. Sign in with that email to accept it.`);
+        }
+
+        const [existing] = await tx.select({ id: memberships.id, status: memberships.status }).from(memberships)
+          .where(and(eq(memberships.orgId, inv.orgId), eq(memberships.userId, userId))).limit(1);
+        if (existing?.status === 'active') return { org, alreadyMember: true };
+        if (existing) throw forbidden('Your membership in this organization is suspended. Ask an admin to restore it.');
+
+        await tx.insert(memberships).values({ orgId: inv.orgId, userId, role: inv.role });
+        await tx.update(invitations).set({
+          useCount: sql`${invitations.useCount} + 1`,
+          ...(inv.kind === 'email' ? { acceptedAt: now } : {}),
+        }).where(eq(invitations.id, inv.id));
+        // The token reached this inbox, which proves the address (email invites only).
+        if (inv.kind === 'email' && !user.emailVerifiedAt) {
+          await tx.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, userId));
+        }
+        return { org, alreadyMember: false };
+      });
+      return c.json({ organization: result.org, alreadyMember: result.alreadyMember });
+    });
