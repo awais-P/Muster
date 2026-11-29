@@ -68,7 +68,7 @@ export default function CreateOrgPage() {
       <div className="max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <Logo />
-          {hasOrgs && <Link to="/" className="text-[13px] text-muted hover:text-text inline-flex items-center gap-1.5"><ArrowLeft className="size-4" />Back</Link>}
+          {hasOrgs && <Link to="/app" className="text-[13px] text-muted hover:text-text inline-flex items-center gap-1.5"><ArrowLeft className="size-4" />Back</Link>}
         </div>
         <div className="rounded-2xl bg-surface-1/90 border border-border p-7 shadow-2xl shadow-black/50">
           <p className="text-[12px] uppercase tracking-wider text-accent-text font-medium">Step 1 of 1</p>

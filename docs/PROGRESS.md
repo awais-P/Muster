@@ -62,13 +62,24 @@ Module 1 is built and tested (except Google sign-in). **Next: Module 2 — Roles
 | FR-1.8 | Devices and sessions | ✅ | `GET /me/sessions`, `DELETE /me/sessions/:id`, `POST /me/sessions/revoke-others` · `AccountPage` |
 | FR-1.9 | Organization switcher | ✅ | `GET /me` (organizations) · `OrgSwitcher` in `AppShell`, last org remembered |
 
+### Marketing site (added 2026-11-28)
+
+| Item | Status | Where |
+|---|---|---|
+| Landing page at `/` (hero mosaic, ticker, scramble labels, block-wipe headings, dithered portals, split cards, footer) | ✅ | `pages/landing/LandingPage.tsx`, `pages/landing/effects.tsx`, `styles/marketing.css` |
+| Split-screen auth screens (login, sign-up, reset, verify, invite, 404) | ✅ | `components/AuthLayout.tsx` |
+| "Keep me signed in" (session cookie when unticked) | ✅ | `loginSchema.remember`, `auth_sessions.persistent` (migration `0001`) |
+| Signed-in users: landing shows "Open Muster"; `/app` routes to the last workspace | ✅ | `router.tsx` |
+
+Design language adapted from the reference site the owner chose (layout, type scale, motion); all copy, colours and visuals are Muster's own.
+
 Also built: `GET /o/:slug/members` + Members page (read-only list; role changes are Module 2), `PATCH /me` (profile name), dev mailbox (`GET /api/v1/dev/mailbox`, page `/dev/mailbox`, disabled in production).
 
-**Tests:** `apps/api/test/*.test.ts` — 20 integration tests (sign-up, verification, lockout, refresh rotation + theft detection, logout revocation, reset, sessions, org creation, slug rules, non-member isolation, email/link invites, role caps BR-14, checklist).
+**Tests:** `apps/api/test/*.test.ts` — 22 integration tests (sign-up, keep-me-signed-in, verification, lockout, refresh rotation + theft detection, logout revocation, reset, sessions, org creation, slug rules, non-member isolation, email/link invites, role caps BR-14, checklist).
 **Bundle:** entry chunk 117 KB gzipped (target ≤ 200 KB); every page is a lazy chunk of 1–5 KB.
 
 ### Database (migration `apps/api/drizzle/0000_init.sql`)
-`organizations`, `users`, `auth_sessions`, `memberships`, `invitations`, `email_tokens` — see `apps/api/src/db/schema.ts`.
+`organizations`, `users`, `auth_sessions`, `memberships`, `invitations`, `email_tokens` — see `apps/api/src/db/schema.ts`. Migration `0001_session_persistent.sql` adds `auth_sessions.persistent`.
 
 ---
 
@@ -98,7 +109,7 @@ packages/shared/src   roles, Zod schemas (index), zod-free browser entry (client
 
 ```powershell
 pnpm install          # once
-pnpm dev              # API on :8787 and web on :5173 (web proxies /api to the API)
+pnpm dev              # API on :8787 and web on :5180 (web proxies /api to the API)
 pnpm test             # API integration tests (in-memory PGlite)
 pnpm typecheck        # all packages
 pnpm --filter @muster/web build   # production build + bundle sizes
@@ -107,7 +118,7 @@ pnpm db:generate      # after changing apps/api/src/db/schema.ts → new SQL mig
 
 - No database install needed: data lives in `apps/api/.data/pglite`. Delete that folder to start fresh.
 - To use the local PostgreSQL 18 instead: create a `muster` role + database, copy `apps/api/.env.example` to `.env`, set `DATABASE_URL`.
-- Emails are not sent in development: open **http://localhost:5173/dev/mailbox** for verification, reset and invite links.
+- Emails are not sent in development: open **http://localhost:5180/dev/mailbox** for verification, reset and invite links.
 - Local test accounts are listed in `apps/api/.data/test-accounts.txt` (git-ignored).
 
 ## Next steps

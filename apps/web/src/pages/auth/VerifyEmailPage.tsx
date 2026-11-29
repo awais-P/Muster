@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { LoaderCircle } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { AuthLayout } from '../../components/brand';
-import { Button, Notice, Spinner } from '../../components/ui';
+import { AuthButton, AuthError, AuthLayout, AuthSuccess } from '../../components/AuthLayout';
 import { api, errorMessage, unwrap } from '../../lib/api';
 import { sessionQuery } from '../../lib/queries';
 
 export default function VerifyEmailPage() {
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [state, setState] = useState<'working' | 'done' | { error: string }>('working');
   const started = useRef(false);
@@ -22,19 +23,19 @@ export default function VerifyEmailPage() {
   }, [token, qc]);
 
   return (
-    <AuthLayout title="Email verification">
+    <AuthLayout title="Verify">
       {state === 'working' ? (
-        <div className="flex items-center gap-3 text-muted"><Spinner /> Verifying your email…</div>
+        <p className="flex items-center justify-center gap-3 text-[var(--mk-dim)]"><LoaderCircle className="size-5 animate-spin" /> Verifying your email…</p>
       ) : state === 'done' ? (
         <div className="space-y-4">
-          <Notice tone="success">Your email is verified. Thanks!</Notice>
-          <Link to="/" className="block"><Button size="lg" className="w-full">Continue to Muster</Button></Link>
+          <AuthSuccess>Your email is verified. Thanks!</AuthSuccess>
+          <AuthButton onClick={() => navigate('/app')}>Continue to Muster</AuthButton>
         </div>
       ) : (
         <div className="space-y-4">
-          <Notice tone="danger">{state.error}</Notice>
-          <p className="text-[13px] text-muted">Sign in and use “Resend email” on the banner to get a new link.</p>
-          <Link to="/" className="block"><Button variant="secondary" size="lg" className="w-full">Go to Muster</Button></Link>
+          <AuthError>{state.error}</AuthError>
+          <p className="text-[14px] text-[var(--mk-dim)]">Log in and use “Resend email” on the banner to get a new link.</p>
+          <AuthButton variant="outline" onClick={() => navigate('/app')}>Go to Muster</AuthButton>
         </div>
       )}
     </AuthLayout>

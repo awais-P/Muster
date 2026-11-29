@@ -21,12 +21,12 @@ function GuestOnly() {
   const { data, isPending } = useSession();
   const loc = useLocation();
   if (isPending) return <FullPageSpinner />;
-  if (data) return <Navigate to={safeNext(new URLSearchParams(loc.search).get('next')) ?? '/'} replace />;
+  if (data) return <Navigate to={safeNext(new URLSearchParams(loc.search).get('next')) ?? '/app'} replace />;
   return <Outlet />;
 }
 
-/** "/" → the last organization used, the first one, or onboarding. */
-function Home() {
+/** "/app" → the last organization used, the first one, or onboarding. */
+function AppHome() {
   const { data, isPending } = useSession();
   if (isPending) return <FullPageSpinner />;
   if (!data) return <Navigate to="/login" replace />;
@@ -39,7 +39,8 @@ function Home() {
 export const safeNext = (next: string | null) => (next && next.startsWith('/') && !next.startsWith('//') ? next : null);
 
 export const router = createBrowserRouter([
-  { path: '/', Component: Home },
+  { path: '/', ...page(() => import('./pages/landing/LandingPage')) },
+  { path: '/app', Component: AppHome },
   {
     Component: GuestOnly,
     children: [

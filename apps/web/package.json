@@ -11,6 +11,9 @@
     "test": "echo \"web: covered by typecheck + build for now\""
   },
   "dependencies": {
+    "@fontsource-variable/jost": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0",
+    "@fontsource/space-mono": "^5.3.0",
     "@muster/shared": "workspace:*",
     "@tanstack/react-query": "^5.108.4",
     "hono": "^4.13.23",

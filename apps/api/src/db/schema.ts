@@ -57,6 +57,8 @@ export const authSessions = pgTable('auth_sessions', {
   rotatedAt: ts(),
   userAgent: text(),
   ip: varchar({ length: 64 }),
+  /** "Keep me signed in": false keeps the refresh cookie as a browser-session cookie across rotations. */
+  persistent: boolean().notNull().default(true),
   createdAt: createdAt(),
   lastUsedAt: createdAt(),
   expiresAt: ts().notNull(),

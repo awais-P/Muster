@@ -23,9 +23,10 @@ export function signAccessToken(deps: Deps, userId: string, sessionId: string) {
   return sign({ sub: userId, sid: sessionId, iat: now, exp: now + ACCESS_TTL_S }, deps.config.jwtSecret, 'HS256');
 }
 
-function setRefreshCookie(c: Context, deps: Deps, token: string) {
+function setRefreshCookie(c: Context, deps: Deps, token: string, persistent = true) {
   setCookie(c, REFRESH_COOKIE, token, {
-    httpOnly: true, sameSite: 'Strict', secure: deps.config.secureCookies, path: COOKIE_PATH, maxAge: REFRESH_TTL_MS / 1000,
+    httpOnly: true, sameSite: 'Strict', secure: deps.config.secureCookies, path: COOKIE_PATH,
+    ...(persistent ? { maxAge: REFRESH_TTL_MS / 1000 } : {}), // no maxAge = ends with the browser session
   });
 }
 export const clearRefreshCookie = (c: Context, deps: Deps) =>
@@ -33,16 +34,17 @@ export const clearRefreshCookie = (c: Context, deps: Deps) =>
 export const readRefreshCookie = (c: Context) => getCookie(c, REFRESH_COOKIE);
 
 /** Creates a session row, sets the refresh cookie and returns a fresh access token. */
-export async function startSession(c: Context, deps: Deps, userId: string, ip: string) {
+export async function startSession(c: Context, deps: Deps, userId: string, ip: string, remember = true) {
   const refresh = randomToken();
   const [session] = await deps.db.insert(authSessions).values({
     userId,
     refreshTokenHash: sha256(refresh),
     userAgent: c.req.header('user-agent')?.slice(0, 400) ?? null,
     ip,
+    persistent: remember,
     expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
   }).returning({ id: authSessions.id });
-  setRefreshCookie(c, deps, refresh);
+  setRefreshCookie(c, deps, refresh, remember);
   return signAccessToken(deps, userId, session!.id);
 }
 
@@ -66,7 +68,7 @@ export async function rotateSession(c: Context, deps: Deps) {
     await deps.db.update(authSessions)
       .set({ refreshTokenHash: sha256(next), prevTokenHash: hash, rotatedAt: now, lastUsedAt: now })
       .where(eq(authSessions.id, current.id));
-    setRefreshCookie(c, deps, next);
+    setRefreshCookie(c, deps, next, current.persistent);
     return signAccessToken(deps, current.userId, current.id);
   }
 

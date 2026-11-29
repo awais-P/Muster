@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { AuthLayout } from '../../components/brand';
-import { Button, Field, Input, Notice } from '../../components/ui';
+import { AuthButton, AuthError, AuthField, AuthLayout, AuthSuccess, authInputProps } from '../../components/AuthLayout';
 import { api, errorMessage, fieldErrors, unwrap } from '../../lib/api';
 import { DevMailboxHint } from './shared';
 
@@ -27,20 +26,20 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <AuthLayout title="Reset your password" subtitle="We will email you a link to choose a new one."
-      footer={<Link className="text-accent-text hover:underline" to="/login">Back to sign in</Link>}>
+    <AuthLayout title="Reset" subtitle="We will email you a link to choose a new password."
+      footer={<Link className="hover:text-[var(--mk-lilac)]" to="/login">Back to log in</Link>}>
       {sent ? (
         <div className="space-y-4">
-          <Notice tone="success">If an account exists for <b>{email}</b>, a reset link is on its way. It works for 30 minutes.</Notice>
+          <AuthSuccess>If an account exists for <b>{email}</b>, a reset link is on its way. It works for 30 minutes.</AuthSuccess>
           <DevMailboxHint />
         </div>
       ) : (
-        <form onSubmit={submit} className="space-y-4" noValidate>
-          {error && !Object.keys(fields).length ? <Notice tone="danger">{errorMessage(error)}</Notice> : null}
-          <Field label="Email" htmlFor="email" error={fields.email}>
-            <Input id="email" type="email" autoComplete="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} invalid={!!fields.email} placeholder="you@company.com" />
-          </Field>
-          <Button type="submit" size="lg" className="w-full" loading={busy}>Send reset link</Button>
+        <form onSubmit={submit} className="space-y-5" noValidate>
+          {error && !Object.keys(fields).length ? <AuthError>{errorMessage(error)}</AuthError> : null}
+          <AuthField label="Email" htmlFor="email" error={fields.email}>
+            <input id="email" type="email" autoComplete="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Enter your email address" {...authInputProps(!!fields.email)} />
+          </AuthField>
+          <AuthButton type="submit" loading={busy}>Send reset link</AuthButton>
         </form>
       )}
     </AuthLayout>

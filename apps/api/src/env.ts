@@ -14,7 +14,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const mode = (env.NODE_ENV === 'production' ? 'production' : env.NODE_ENV === 'test' ? 'test' : 'development') as Config['env'];
   const jwtSecret = env.JWT_SECRET || '';
   if (mode === 'production' && jwtSecret.length < 32) throw new Error('JWT_SECRET must be set (32+ characters) in production');
-  const appUrl = env.APP_URL || 'http://localhost:5173';
+  const appUrl = env.APP_URL || 'http://localhost:5180';
   return {
     env: mode,
     port: Number(env.PORT) || 8787,

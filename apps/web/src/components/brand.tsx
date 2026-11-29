@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react';
-import { Link } from 'react-router';
 
 export function LogoMark({ size = 28 }: { size?: number }) {
   return (
@@ -23,21 +21,5 @@ export function Logo() {
       <LogoMark />
       <span className="text-[17px] font-semibold tracking-tight">Muster</span>
     </span>
-  );
-}
-
-/** Centered card on the violet glow, used by every signed-out screen. */
-export function AuthLayout({ title, subtitle, children, footer }: { title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
-  return (
-    <main className="min-h-full bg-glow flex flex-col items-center justify-center px-4 py-10">
-      <Link to="/" className="mb-8" aria-label="Muster home"><Logo /></Link>
-      <div className="w-full max-w-[400px] rounded-2xl bg-surface-1/90 border border-border p-7 shadow-2xl shadow-black/50 backdrop-blur">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="text-[13.5px] text-muted mt-1.5">{subtitle}</p>}
-        <div className="mt-6">{children}</div>
-      </div>
-      {footer && <div className="mt-5 text-[13px] text-muted text-center">{footer}</div>}
-      <p className="mt-10 text-[12px] text-faint">Your team, accounted for.</p>
-    </main>
   );
 }

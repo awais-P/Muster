@@ -1,11 +1,11 @@
-import { Link } from 'react-router';
-import { AuthLayout } from '../components/brand';
-import { Button } from '../components/ui';
+import { useNavigate } from 'react-router';
+import { AuthButton, AuthLayout } from '../components/AuthLayout';
 
 export default function NotFoundPage() {
+  const navigate = useNavigate();
   return (
-    <AuthLayout title="Page not found" subtitle="The page you are looking for does not exist or you do not have access to it.">
-      <Link to="/" className="block"><Button size="lg" className="w-full">Back to Muster</Button></Link>
+    <AuthLayout title="404" subtitle="The page you are looking for does not exist or you do not have access to it.">
+      <AuthButton onClick={() => navigate('/')}>Back to Muster</AuthButton>
     </AuthLayout>
   );
 }

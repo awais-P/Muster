@@ -19,7 +19,7 @@ How to apply it:
 - Initial JavaScript for the app shell ≤ **200 KB gzipped** (PER-4). Check `pnpm --filter web build` output on every UI change.
 - Every page is a **lazy route** (code-split). Heavy features (meetings, charts, editors) load only when opened.
 - Do not add a dependency without checking its size (bundlephobia / build output). Prefer a 30-line component over a 30 KB library.
-- System font stack only — no web-font downloads.
+- System font stack in the app. **Exception:** the landing and auth pages load three self-hosted variable fonts (Jost, Space Grotesk, Space Mono; Latin subset ≈ 65 KB) through `styles/marketing.css` — never import that file from app pages.
 - **Optimistic UI** for frequent actions (timer start/pause, stage pass): update the screen first, reconcile after (PER-3: ≤ 100 ms on screen).
 - Server state lives in TanStack Query; never duplicate it in local state. Use `select` to subscribe to only what a component needs. Avoid needless re-renders; memoize only when measured.
 - Lists that can grow (tasks, logs) are paginated or virtualized.
@@ -84,6 +84,9 @@ How to apply it:
 - **Errors:** throw `AppError` helpers (`notFound`, `forbidden`, `conflict`, `badRequest`) — the global handler turns them into the standard error JSON. Out-of-org resources are always reported as **not found**, never forbidden.
 - **New page:** add a lazy route in `router.tsx` (`...page(() => import(...))`); org pages go under `/o/:slug` and read `useShell()` for `{ org, session }`.
 - **Dialogs:** use `Dialog` from `components/overlays.tsx` (native `<dialog>`); it focuses the first input on open.
+- **Landing / auth visuals:** reuse `pages/landing/effects.tsx` (`InView`, `Scramble`, `Chip`, `Roll`, `Ticker`, `DitherCanvas`). Every animation must pause off-screen and respect `prefers-reduced-motion`.
+- **Routes:** `/` is the public landing page; `/app` sends a signed-in user to their last workspace. Post-login redirects go to `/app`.
+- **After changing the DB schema:** run `pnpm db:generate`. The API dev watcher restarts on new `.sql` files and applies them on start.
 - **Every new behaviour gets an API integration test** in `apps/api/test/` (they run against in-memory PGlite in ~1 s).
 
 ## 7. Conventions
@@ -108,3 +111,7 @@ How to apply it:
 | 2026-11-28 | Invitations: `email` nullable (link invites), `max_uses` + `use_count`; link invites are multi-use until expiry/revoke | FR-1.4 allows invite links; single-use per email invite |
 | 2026-11-28 | `auth_sessions.prev_token_hash` + `rotated_at` | Refresh-token reuse detection with a short race window |
 | 2026-11-28 | Google sign-in deferred | Needs a Google OAuth client; added before launch |
+| 2026-11-28 | Web dev server fixed on port 5180 (`strictPort`) | 5173/5174 are used by another local project; email links must point at Muster |
+| 2026-11-28 | Landing page design language adapted from the reference site (nextartai.co.kr): layout, type scale, motion — not its copy, art or brand | Owner's chosen reference; Muster keeps its own identity |
+| 2026-11-28 | Web fonts allowed on landing/auth only (self-hosted, Latin subset) | The reference design depends on them; the app stays on system fonts for speed |
+| 2026-11-28 | "Keep me signed in": `auth_sessions.persistent`, cookie without Max-Age when false | Matches the reference login; shared computers |

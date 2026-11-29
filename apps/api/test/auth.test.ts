@@ -120,3 +120,29 @@ describe('FR-1.8 devices and sessions', () => {
     expect((await h.call('GET', '/me', { token: a.token })).status).toBe(200);
   });
 });
+
+describe('Keep me signed in', () => {
+  const cookieHeader = async (res: Response) => res.headers.get('set-cookie') ?? '';
+  it('unticked → refresh cookie has no Max-Age (browser-session) and stays that way after rotation', async () => {
+    await h.signup('remember@example.com');
+    const login = await h.app.request('/api/v1/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'remember@example.com', password: 'correct horse battery', remember: false }),
+    });
+    const set = await cookieHeader(login);
+    expect(set).toMatch(/muster_rt=/);
+    expect(set).not.toMatch(/Max-Age/i);
+    const cookie = /muster_rt=[^;]+/.exec(set)![0];
+    const refreshed = await h.app.request('/api/v1/auth/refresh', { method: 'POST', headers: { cookie } });
+    expect(refreshed.status).toBe(200);
+    expect(await cookieHeader(refreshed)).not.toMatch(/Max-Age/i);
+  });
+
+  it('ticked (default) → persistent 30-day cookie', async () => {
+    const r = await h.app.request('/api/v1/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'remember@example.com', password: 'correct horse battery' }),
+    });
+    expect(await cookieHeader(r)).toMatch(/Max-Age=2592000/);
+  });
+});

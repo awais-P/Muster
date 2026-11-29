@@ -1,13 +1,13 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
-import { AuthLayout } from '../../components/brand';
-import { Button, Field, Input, Notice } from '../../components/ui';
+import { useNavigate, useSearchParams } from 'react-router';
+import { AuthButton, AuthError, AuthField, AuthLayout, authInputProps } from '../../components/AuthLayout';
 import { api, errorMessage, fieldErrors, unwrap } from '../../lib/api';
 import { PasswordInput, useCompleteAuth, withNext } from './shared';
 
 export default function SignupPage() {
   const [params] = useSearchParams();
   const next = params.get('next');
+  const navigate = useNavigate();
   const complete = useCompleteAuth();
   const [form, setForm] = useState({ fullName: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
@@ -29,20 +29,22 @@ export default function SignupPage() {
   }
 
   return (
-    <AuthLayout title="Create your account" subtitle="Set up Muster for your team in a few minutes."
-      footer={<>Already have an account? <Link className="text-accent-text hover:underline" to={withNext('/login', next)}>Sign in</Link></>}>
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        {error && !Object.keys(fields).length ? <Notice tone="danger">{errorMessage(error)}</Notice> : null}
-        <Field label="Full name" htmlFor="fullName" error={fields.fullName}>
-          <Input id="fullName" autoComplete="name" autoFocus value={form.fullName} onChange={set('fullName')} invalid={!!fields.fullName} placeholder="Ayesha Khan" />
-        </Field>
-        <Field label="Work email" htmlFor="email" error={fields.email}>
-          <Input id="email" type="email" autoComplete="email" value={form.email} onChange={set('email')} invalid={!!fields.email} placeholder="you@company.com" />
-        </Field>
-        <Field label="Password" htmlFor="password" error={fields.password} hint="At least 8 characters. A short sentence works well.">
-          <PasswordInput id="password" autoComplete="new-password" value={form.password} onChange={set('password')} invalid={!!fields.password} />
-        </Field>
-        <Button type="submit" size="lg" className="w-full" loading={busy}>Create account</Button>
+    <AuthLayout title="Sign up" subtitle="Set up Muster for your team in a few minutes.">
+      <form onSubmit={submit} className="space-y-5" noValidate>
+        {error && !Object.keys(fields).length ? <AuthError>{errorMessage(error)}</AuthError> : null}
+        <AuthField label="Full name" htmlFor="fullName" error={fields.fullName}>
+          <input id="fullName" autoComplete="name" autoFocus value={form.fullName} onChange={set('fullName')} placeholder="Enter your full name" {...authInputProps(!!fields.fullName)} />
+        </AuthField>
+        <AuthField label="Work email" htmlFor="email" error={fields.email}>
+          <input id="email" type="email" autoComplete="email" value={form.email} onChange={set('email')} placeholder="Enter your email address" {...authInputProps(!!fields.email)} />
+        </AuthField>
+        <AuthField label="Password" htmlFor="password" error={fields.password} hint="At least 8 characters. A short sentence works well.">
+          <PasswordInput id="password" autoComplete="new-password" value={form.password} onChange={set('password')} placeholder="Create a password" invalid={!!fields.password} />
+        </AuthField>
+        <div className="space-y-2.5 pt-2">
+          <AuthButton type="submit" loading={busy}>Create account</AuthButton>
+          <AuthButton type="button" variant="outline" onClick={() => navigate(withNext('/login', next))}>I already have an account</AuthButton>
+        </div>
       </form>
     </AuthLayout>
   );

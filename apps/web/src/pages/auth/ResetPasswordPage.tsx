@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { AuthLayout } from '../../components/brand';
-import { Button, Field, Notice } from '../../components/ui';
+import { AuthButton, AuthError, AuthField, AuthLayout, AuthSuccess } from '../../components/AuthLayout';
 import { api, errorMessage, fieldErrors, setAccessToken, unwrap } from '../../lib/api';
 import { sessionQuery } from '../../lib/queries';
 import { PasswordInput } from './shared';
@@ -10,6 +9,7 @@ import { PasswordInput } from './shared';
 export default function ResetPasswordPage() {
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,23 +34,23 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <AuthLayout title="Choose a new password" subtitle="For your security, every device will be signed out.">
+    <AuthLayout title="New password" subtitle="For your security, every device will be signed out.">
       {done ? (
         <div className="space-y-4">
-          <Notice tone="success">Your password was changed. Sign in with the new one.</Notice>
-          <Link to="/login" className="block"><Button size="lg" className="w-full">Go to sign in</Button></Link>
+          <AuthSuccess>Your password was changed. Log in with the new one.</AuthSuccess>
+          <AuthButton onClick={() => navigate('/login')}>Go to log in</AuthButton>
         </div>
       ) : !token ? (
-        <Notice tone="danger">This reset link is incomplete. <Link className="underline" to="/forgot-password">Request a new one</Link>.</Notice>
+        <AuthError>This reset link is incomplete. <Link className="underline" to="/forgot-password">Request a new one</Link>.</AuthError>
       ) : (
-        <form onSubmit={submit} className="space-y-4" noValidate>
+        <form onSubmit={submit} className="space-y-5" noValidate>
           {error && !Object.keys(fields).length ? (
-            <Notice tone="danger">{errorMessage(error)} <Link className="underline" to="/forgot-password">Request a new link</Link>.</Notice>
+            <AuthError>{errorMessage(error)} <Link className="underline" to="/forgot-password">Request a new link</Link>.</AuthError>
           ) : null}
-          <Field label="New password" htmlFor="password" error={fields.password} hint="At least 8 characters.">
-            <PasswordInput id="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} invalid={!!fields.password} />
-          </Field>
-          <Button type="submit" size="lg" className="w-full" loading={busy}>Save new password</Button>
+          <AuthField label="New password" htmlFor="password" error={fields.password} hint="At least 8 characters.">
+            <PasswordInput id="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a new password" invalid={!!fields.password} />
+          </AuthField>
+          <AuthButton type="submit" loading={busy}>Save new password</AuthButton>
         </form>
       )}
     </AuthLayout>

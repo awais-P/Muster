@@ -10,7 +10,6 @@ import { Menu, MenuItem } from '../../components/overlays';
 import { Avatar, Badge, Button, cx, FullPageSpinner } from '../../components/ui';
 import { api, errorMessage, setAccessToken, unwrap } from '../../lib/api';
 import { rememberOrg, useSession, type OrgSummary, type Session } from '../../lib/queries';
-import NotFoundPage from '../NotFoundPage';
 
 export type ShellContext = { org: OrgSummary; session: Session };
 export const useShell = () => useOutletContext<ShellContext>();
@@ -27,7 +26,17 @@ export default function AppShell() {
   useEffect(() => { setNavOpen(false); }, [slug]);
 
   if (isPending) return <FullPageSpinner />;
-  if (!session || !org) return <NotFoundPage />;
+  if (!session || !org) {
+    return (
+      <div className="h-full grid place-items-center p-6 text-center">
+        <div>
+          <p className="text-lg font-semibold">Organization not found</p>
+          <p className="text-muted text-[13px] mt-1">It does not exist or you are not a member.</p>
+          <Link to="/app" className="inline-block mt-4"><Button>Go to my workspace</Button></Link>
+        </div>
+      </div>
+    );
+  }
 
   const base = `/o/${org.slug}`;
   const nav: NavDef[] = [

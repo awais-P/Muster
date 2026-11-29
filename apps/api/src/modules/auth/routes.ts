@@ -35,7 +35,7 @@ export const authRoutes = (deps: Deps) =>
 
     // FR-1.6 Sign in (with lockout after 5 failures per email+IP in 15 min)
     .post('/login', validate('json', loginSchema), async (c) => {
-      const { email, password } = c.req.valid('json');
+      const { email, password, remember } = c.req.valid('json');
       const ip = clientIp(c, deps.config.trustProxy);
       const key = `${email}|${ip}`;
       if (deps.limits.login.isLimited(key)) throw tooMany();
@@ -48,7 +48,7 @@ export const authRoutes = (deps: Deps) =>
       }
       deps.limits.login.reset(key);
       await deps.db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-      const accessToken = await startSession(c, deps, user.id, ip);
+      const accessToken = await startSession(c, deps, user.id, ip, remember);
       return c.json({ accessToken, user: publicUser(user) });
     })
 
