@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Check, ChevronsUpDown, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, X,
+  Check, ChevronsUpDown, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate, useOutletContext, useParams } from 'react-router';
 import { atLeast, ROLE_LABEL, type Role } from '@muster/shared/client';
@@ -45,6 +45,7 @@ export default function AppShell() {
     { label: 'Projects', icon: <FolderKanban />, soon: true },
     { label: 'Rooms', icon: <DoorOpen />, soon: true },
     { label: 'Dashboard', icon: <Gauge />, minRole: 'supervisor', soon: true },
+    { to: `${base}/teams`, label: 'Teams', icon: <UsersRound /> },
     { to: `${base}/members`, label: 'Members', icon: <Users /> },
     { label: 'Settings', icon: <Settings />, minRole: 'admin', soon: true },
   ];

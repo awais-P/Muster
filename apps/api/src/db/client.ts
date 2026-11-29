@@ -26,11 +26,16 @@ export function openDatabase(url: string): Database {
     if (dataDir) mkdirSync(dataDir, { recursive: true });
     const client = new PGlite(dataDir);
     const db = drizzlePglite({ client, schema, casing: 'snake_case' }) as unknown as DB;
+    // PGlite on disk does not survive a hard kill well (Windows dev restarts are hard kills).
+    // Checkpointing often keeps the files consistent, so at worst the last few seconds are lost.
+    const checkpoint = () => client.exec('CHECKPOINT').catch(() => undefined);
+    const timer = dataDir ? setInterval(checkpoint, 30_000) : undefined;
+    timer?.unref();
     return {
       db,
       kind: 'pglite',
-      migrate: () => migratePglite(db as never, { migrationsFolder: MIGRATIONS }),
-      close: () => client.close(),
+      migrate: async () => { await migratePglite(db as never, { migrationsFolder: MIGRATIONS }); if (dataDir) await checkpoint(); },
+      close: async () => { if (timer) clearInterval(timer); if (dataDir) await checkpoint(); await client.close(); },
     };
   }
   const client = postgres(url, { max: 10, idle_timeout: 30 });

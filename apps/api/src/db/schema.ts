@@ -3,7 +3,7 @@
 // Deviations are recorded in docs/IMPORTANT_NOTES.md (decision log).
 import { sql } from 'drizzle-orm';
 import {
-  boolean, check, index, integer, jsonb, pgEnum, pgTable, smallint, text, time, timestamp, uniqueIndex, uuid, varchar,
+  bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, primaryKey, smallint, text, time, timestamp, uniqueIndex, uuid, varchar,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { newId } from '../lib/ids';
@@ -86,12 +86,29 @@ export const memberships = pgTable('memberships', {
   check('memberships_not_self_manager', sql`${t.reportsToId} IS NULL OR ${t.reportsToId} <> ${t.id}`),
 ]);
 
+// ── Module 2: teams ──
+export const teams = pgTable('teams', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  name: varchar({ length: 80 }).notNull(),
+  description: text(),
+  leadId: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('teams_org_name_uq').on(t.orgId, sql`lower(${t.name})`), index('teams_lead_idx').on(t.leadId)]);
+
+export const teamMembers = pgTable('team_members', {
+  teamId: uuid().notNull().references(() => teams.id, { onDelete: 'cascade' }),
+  membershipId: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
+  addedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.teamId, t.membershipId] }), index('team_members_membership_idx').on(t.membershipId)]);
+
 export const invitations = pgTable('invitations', {
   id: id(),
   orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
   kind: inviteKind().notNull(),
   email: varchar({ length: 254 }),
   role: memberRole().notNull(),
+  teamId: uuid().references(() => teams.id, { onDelete: 'set null' }),
   tokenHash: varchar({ length: 64 }).notNull().unique(),
   invitedBy: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
   maxUses: integer(),
@@ -121,3 +138,17 @@ export type User = typeof users.$inferSelect;
 export type Organization = typeof organizations.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type Invitation = typeof invitations.$inferSelect;
+
+// ── Audit trail (spec §3.9.5 activity_log). Append-only; the viewer arrives with Module 14. ──
+export const activityLog = pgTable('activity_log', {
+  id: bigint({ mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  actorId: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  action: varchar({ length: 60 }).notNull(),
+  entityType: varchar({ length: 20 }).notNull(),
+  entityId: uuid().notNull(),
+  changes: jsonb().$type<Record<string, unknown>>(),
+  createdAt: createdAt(),
+}, (t) => [index('activity_log_org_idx').on(t.orgId, t.id), index('activity_log_entity_idx').on(t.entityType, t.entityId)]);
+
+export type Team = typeof teams.$inferSelect;

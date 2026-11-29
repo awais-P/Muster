@@ -19,6 +19,12 @@ const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`Muster API on http://localhost:${info.port}  (db: ${database.kind}, env: ${config.env})`);
 });
 
-const shutdown = () => server.close(() => void database.close().then(() => process.exit(0)));
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+let closing = false;
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  server.close();
+  void database.close().finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+};
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const) process.on(sig, shutdown);

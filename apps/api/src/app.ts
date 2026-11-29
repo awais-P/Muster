@@ -7,7 +7,9 @@ import { accountRoutes } from './modules/account/routes';
 import { authRoutes } from './modules/auth/routes';
 import { devRoutes } from './modules/dev/routes';
 import { orgInvitationRoutes, publicInvitationRoutes } from './modules/invitations/routes';
+import { memberRoutes } from './modules/members/routes';
 import { orgRoutes, orgScopedRoutes } from './modules/orgs/routes';
+import { teamRoutes } from './modules/teams/routes';
 
 export function createApp(deps: Deps) {
   const api = new Hono<AppEnv>()
@@ -15,6 +17,8 @@ export function createApp(deps: Deps) {
     .route('/me', accountRoutes(deps))
     .route('/orgs', orgRoutes(deps))
     .route('/o/:slug/invitations', orgInvitationRoutes(deps))
+    .route('/o/:slug/members', memberRoutes(deps))
+    .route('/o/:slug/teams', teamRoutes(deps))
     .route('/o/:slug', orgScopedRoutes(deps))
     .route('/invitations', publicInvitationRoutes(deps))
     .route('/dev', devRoutes(deps));

@@ -2,7 +2,7 @@ import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { createInvitationSchema, grantableRoles, INVITE_TTL_DAYS, ROLE_LABEL, ROLE_RANK } from '@muster/shared';
 import type { AppEnv, Deps } from '../../context';
-import { invitations, memberships, organizations, users } from '../../db/schema';
+import { invitations, memberships, organizations, teamMembers, teams, users } from '../../db/schema';
 import { randomToken, sha256 } from '../../lib/crypto';
 import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
 import { validate } from '../../lib/validate';
@@ -50,6 +50,18 @@ export const orgInvitationRoutes = (deps: Deps) =>
       if (deps.limits.invite.isLimited(membership.id)) throw new AppError(429, 'RATE_LIMITED', 'Too many invitations in the last hour');
       deps.limits.invite.hit(membership.id);
 
+      // FR-1.4: Supervisors invite Members into teams they lead; Admins may optionally pick any team.
+      let teamName: string | null = null;
+      if (input.teamId) {
+        const [team] = await deps.db.select({ name: teams.name, leadId: teams.leadId }).from(teams)
+          .where(and(eq(teams.id, input.teamId), eq(teams.orgId, org.id))).limit(1);
+        if (!team) throw notFound('Team not found');
+        if (membership.role === 'supervisor' && team.leadId !== membership.id) throw forbidden('You can only invite people into teams you lead');
+        teamName = team.name;
+      } else if (membership.role === 'supervisor') {
+        throw forbidden('Choose one of the teams you lead for this invitation');
+      }
+
       const email = input.kind === 'email' ? input.email! : null;
       if (email) {
         const [existing] = await deps.db.select({ id: memberships.id }).from(memberships)
@@ -69,7 +81,7 @@ export const orgInvitationRoutes = (deps: Deps) =>
           ));
         }
         const [row] = await tx.insert(invitations).values({
-          orgId: org.id, kind: input.kind, email, role: input.role, tokenHash: sha256(token),
+          orgId: org.id, kind: input.kind, email, role: input.role, teamId: input.teamId ?? null, tokenHash: sha256(token),
           invitedBy: membership.id, maxUses: input.kind === 'email' ? 1 : null, expiresAt,
         }).returning({ id: invitations.id, kind: invitations.kind, email: invitations.email, role: invitations.role, expiresAt: invitations.expiresAt });
         return row!;
@@ -81,7 +93,7 @@ export const orgInvitationRoutes = (deps: Deps) =>
         await deps.mailer.send({
           to: email,
           subject: `${inviter?.fullName ?? 'A colleague'} invited you to ${org.name} on Muster`,
-          text: `You have been invited to join ${org.name} on Muster as ${ROLE_LABEL[input.role]}.\n\nAccept: ${link}\n\nThe invitation expires in ${INVITE_TTL_DAYS} days.`,
+          text: `You have been invited to join ${org.name}${teamName ? ` (${teamName})` : ''} on Muster as ${ROLE_LABEL[input.role]}.\n\nAccept: ${link}\n\nThe invitation expires in ${INVITE_TTL_DAYS} days.`,
           link,
         });
       }
@@ -108,12 +120,13 @@ export const publicInvitationRoutes = (deps: Deps) =>
       const [row] = await deps.db
         .select({
           kind: invitations.kind, email: invitations.email, role: invitations.role, expiresAt: invitations.expiresAt,
-          orgName: organizations.name, orgSlug: organizations.slug, invitedByName: users.fullName,
+          teamName: teams.name, orgName: organizations.name, orgSlug: organizations.slug, invitedByName: users.fullName,
         })
         .from(invitations)
         .innerJoin(organizations, eq(organizations.id, invitations.orgId))
         .innerJoin(memberships, eq(memberships.id, invitations.invitedBy))
         .innerJoin(users, eq(users.id, memberships.userId))
+        .leftJoin(teams, eq(teams.id, invitations.teamId))
         .where(and(eq(invitations.tokenHash, sha256(c.req.param('token'))), usable(new Date())))
         .limit(1);
       if (!row) throw new AppError(404, 'TOKEN_INVALID', 'This invitation is invalid, used or expired');
@@ -143,7 +156,8 @@ export const publicInvitationRoutes = (deps: Deps) =>
         if (existing?.status === 'active') return { org, alreadyMember: true };
         if (existing) throw forbidden('Your membership in this organization is suspended. Ask an admin to restore it.');
 
-        await tx.insert(memberships).values({ orgId: inv.orgId, userId, role: inv.role });
+        const [joined] = await tx.insert(memberships).values({ orgId: inv.orgId, userId, role: inv.role }).returning({ id: memberships.id });
+        if (inv.teamId) await tx.insert(teamMembers).values({ teamId: inv.teamId, membershipId: joined!.id }).onConflictDoNothing();
         await tx.update(invitations).set({
           useCount: sql`${invitations.useCount} + 1`,
           ...(inv.kind === 'email' ? { acceptedAt: now } : {}),

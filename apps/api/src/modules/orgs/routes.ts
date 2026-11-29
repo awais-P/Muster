@@ -1,9 +1,9 @@
-import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { createOrgSchema, ROLE_RANK, slugSchema } from '@muster/shared';
 import type { AppEnv, Deps } from '../../context';
-import { invitations, memberships, organizations, users } from '../../db/schema';
+import { invitations, memberships, organizations, teams } from '../../db/schema';
 import { conflict, forbidden } from '../../lib/errors';
 import { validate } from '../../lib/validate';
 import { requireAuth, requireMember } from '../../middleware/auth';
@@ -48,10 +48,11 @@ export const orgScopedRoutes = (deps: Deps) =>
     .use('*', requireAuth(deps), requireMember(deps))
     .get('/', async (c) => {
       const { org, membership } = c.var.member;
-      const [[details], [memberCount], [inviteCount]] = await Promise.all([
+      const [[details], [memberCount], [inviteCount], [teamCount]] = await Promise.all([
         deps.db.select().from(organizations).where(eq(organizations.id, org.id)).limit(1),
         deps.db.select({ n: count() }).from(memberships).where(and(eq(memberships.orgId, org.id), eq(memberships.status, 'active'))),
         deps.db.select({ n: count() }).from(invitations).where(and(eq(invitations.orgId, org.id), isNull(invitations.revokedAt))),
+        deps.db.select({ n: count() }).from(teams).where(eq(teams.orgId, org.id)),
       ]);
       const d = details!;
       const invited = (memberCount?.n ?? 0) > 1 || (inviteCount?.n ?? 0) > 0;
@@ -66,7 +67,7 @@ export const orgScopedRoutes = (deps: Deps) =>
           dismissed: !!d.settings.checklistDismissed,
           items: [
             { key: 'invite', label: 'Invite your team', done: invited, available: true },
-            { key: 'team', label: 'Create your first team', done: false, available: false },
+            { key: 'team', label: 'Create your first team', done: (teamCount?.n ?? 0) > 0, available: true },
             { key: 'project', label: 'Create a project from a pipeline template', done: false, available: false },
             { key: 'assign', label: 'Assign the first task', done: false, available: false },
           ],
@@ -81,19 +82,4 @@ export const orgScopedRoutes = (deps: Deps) =>
         .set({ settings: sql`${organizations.settings} || ${JSON.stringify({ checklistDismissed: c.req.valid('json').dismissed })}::jsonb`, updatedAt: new Date() })
         .where(eq(organizations.id, org.id));
       return c.json({ ok: true });
-    })
-
-    .get('/members', async (c) => {
-      const rows = await deps.db
-        .select({
-          id: memberships.id, userId: users.id, fullName: users.fullName, email: users.email, avatarUrl: users.avatarUrl,
-          role: memberships.role, status: memberships.status, jobTitle: memberships.jobTitle, joinedAt: memberships.joinedAt,
-        })
-        .from(memberships)
-        .innerJoin(users, eq(users.id, memberships.userId))
-        .where(eq(memberships.orgId, c.var.member.org.id))
-        .orderBy(asc(users.fullName))
-        .limit(500);
-      rows.sort((a, b) => ROLE_RANK[b.role] - ROLE_RANK[a.role]);
-      return c.json({ members: rows });
     });

@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Link2, Mail } from 'lucide-react';
 import { grantableRoles, INVITE_TTL_DAYS, ROLE_LABEL, type Role } from '@muster/shared/client';
 import { api, errorMessage, fieldErrors, unwrap } from '../lib/api';
+import { orgQuery, teamsQuery } from '../lib/queries';
 import { Dialog } from './overlays';
 import { Button, cx, Field, Input, Notice, Select } from './ui';
 
@@ -14,11 +15,18 @@ export function InviteDialog({ slug, myRole, open, onClose }: { slug: string; my
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Role>(roles.includes('member') ? 'member' : roles[0]!);
   const [copied, setCopied] = useState(false);
+  // Supervisors invite into teams they lead (required); Admins may pick any team (optional).
+  const me = useQuery({ ...orgQuery(slug), enabled: open }).data?.membership.id;
+  const allTeams = useQuery({ ...teamsQuery(slug), enabled: open }).data?.teams ?? [];
+  const isSupervisor = myRole === 'supervisor';
+  const teamChoices = isSupervisor ? allTeams.filter((t) => t.leadId === me) : allTeams;
+  const [teamId, setTeamId] = useState('');
+  const chosenTeam = teamId || (isSupervisor ? teamChoices[0]?.id ?? '' : '');
 
   const create = useMutation({
     mutationFn: () => unwrap(api.o[':slug'].invitations.$post({
       param: { slug },
-      json: kind === 'email' ? { kind, email, role: role as Exclude<Role, 'owner'> } : { kind, role: role as Exclude<Role, 'owner'> },
+      json: { kind, ...(kind === 'email' ? { email } : {}), role: role as Exclude<Role, 'owner'>, ...(chosenTeam ? { teamId: chosenTeam } : {}) },
     })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['org', slug] });
@@ -80,9 +88,21 @@ export function InviteDialog({ slug, myRole, open, onClose }: { slug: string; my
               {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
           </Field>
+          {(teamChoices.length > 0 || isSupervisor) && (
+            <Field label="Team" htmlFor="invite-team" hint={isSupervisor ? 'They join one of the teams you lead.' : 'Optional. They join this team when they accept.'}>
+              {isSupervisor && teamChoices.length === 0 ? (
+                <Notice tone="warning">You do not lead a team yet. Ask an Admin to make you a team lead.</Notice>
+              ) : (
+                <Select id="invite-team" value={chosenTeam} onChange={(e) => setTeamId(e.target.value)}>
+                  {!isSupervisor && <option value="">No team</option>}
+                  {teamChoices.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </Select>
+              )}
+            </Field>
+          )}
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
-            <Button type="submit" loading={create.isPending}>{kind === 'email' ? 'Send invitation' : 'Create link'}</Button>
+            <Button type="submit" loading={create.isPending} disabled={isSupervisor && !chosenTeam}>{kind === 'email' ? 'Send invitation' : 'Create link'}</Button>
           </div>
         </form>
       )}

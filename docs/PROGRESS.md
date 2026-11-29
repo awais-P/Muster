@@ -6,20 +6,20 @@ Rules and decisions: [IMPORTANT_NOTES.md](IMPORTANT_NOTES.md).
 
 Status legend: ✅ done · 🟡 in progress · ⬜ not started · ⏸ deferred (reason given)
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-11-29_
 
 ---
 
 ## Current focus
 
-Module 1 is built and tested (except Google sign-in). **Next: Module 2 — Roles, Teams and Hierarchy.**
+Modules 1 and 2 are built and tested. **Next: Modules 3 + 4 together — projects, tasks and the pipeline engine.**
 
 ## Phases
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Foundation | Monorepo, DB + migrations, auth, organizations, invitations | ✅ (deploy to Oracle VM pending, done at pilot time) |
-| 1. Tasks and Time | Modules 2, 3, 4, 5, 6, 7 (v1), 12 (basic) | ⬜ |
+| 1. Tasks and Time | Modules 2, 3, 4, 5, 6, 7 (v1), 12 (basic) | 🟡 Module 2 done |
 | Pilot 1 | Own team, one project | ⬜ |
 | 2. Presence | Modules 8, 9, 10, 12 | ⬜ |
 | 3. Meetings | Module 11 (LiveKit) | ⬜ |
@@ -32,7 +32,7 @@ Module 1 is built and tested (except Google sign-in). **Next: Module 2 — Roles
 | # | Module | Status |
 |---|---|---|
 | 1 | Organization, Authentication and Onboarding | ✅ (Google sign-in ⏸) |
-| 2 | Roles, Teams and Hierarchy | ⬜ — roles exist; teams, reporting lines, scope, role changes still to build |
+| 2 | Roles, Teams and Hierarchy | ✅ (role-change notifications wait for Module 12) |
 | 3 | Projects and Task Management | ⬜ |
 | 4 | Workflow Pipeline Engine | ⬜ |
 | 5 | Time Tracking | ⬜ |
@@ -79,9 +79,24 @@ Also built: `GET /o/:slug/members` + Members page (read-only list; role changes 
 **Bundle:** entry chunk 117 KB gzipped (target ≤ 200 KB); every page is a lazy chunk of 1–5 KB.
 
 ### Database (migration `apps/api/drizzle/0000_init.sql`)
-`organizations`, `users`, `auth_sessions`, `memberships`, `invitations`, `email_tokens` — see `apps/api/src/db/schema.ts`. Migration `0001_session_persistent.sql` adds `auth_sessions.persistent`.
+`organizations`, `users`, `auth_sessions`, `memberships`, `invitations`, `email_tokens` — see `apps/api/src/db/schema.ts`. Migration `0001_session_persistent.sql` adds `auth_sessions.persistent`; `0002_teams_audit.sql` adds `teams`, `team_members`, `invitations.team_id`, `activity_log`.
 
 ---
+
+## Module 2 detail
+
+| FR | Requirement | Status | Where (API / UI) |
+|---|---|---|---|
+| FR-2.1 | Four roles, one Owner, ownership transfer to an Admin | ✅ | `POST /o/:slug/members/transfer-ownership` · Members → manage menu |
+| FR-2.2 | Owner/Admin change roles; Admins never change Owner/Admins; audited | ✅ (member notification ⏸ Module 12) | `PATCH /o/:slug/members/:id` · `MemberMenu` |
+| FR-2.3 | Teams with a lead; Admins manage all, leads manage their members | ✅ | `GET/POST/PATCH/DELETE /o/:slug/teams`, `POST/DELETE /teams/:id/members` · `TeamsPage` |
+| FR-2.4 | Reporting line; manager must be Supervisor+; no loops | ✅ | `PATCH /members/:id {reportsToId}` (recursive cycle check) · "Set manager…" |
+| FR-2.5 | Supervisor scope = reporting subtree + teams led, server-side | ✅ | `modules/members/scope.ts` (`scopeOf`) · `inScope` flag in members list |
+| FR-2.6 | Org chart; members see it but not others' stats | ✅ | Members → "Org chart" tab |
+| FR-2.7 | Suspend / restore / remove; history kept | ✅ (timer stop + assignment hand-over arrive with Modules 3–5) | `POST /members/:id/suspend|restore`, `DELETE /members/:id` |
+
+Also: invitations can target a team (`invitations.team_id`); supervisors must invite into a team they lead. `activity_log` audit table + `lib/audit.ts` (viewer comes with Module 14). Checklist "Create your first team" is live.
+**Tests:** `apps/api/test/teams.test.ts` — 15 tests (37 total).
 
 ## Code map
 
@@ -93,7 +108,7 @@ apps/api/src/
   env.ts              config from env vars (all have dev defaults)
   db/schema.ts        Drizzle schema   db/client.ts  PGlite or Postgres   db/migrate.ts
   middleware/auth.ts  requireAuth (JWT, no DB hit), requireMember (org + role), clientIp
-  modules/auth|account|orgs|invitations|dev/   routes (+ service.ts for auth)
+  modules/auth|account|orgs|invitations|members|teams|dev/   routes (+ service.ts, members/scope.ts)
   lib/                ids (uuidv7), crypto, password (argon2id), errors, validate, rate-limit, mailer
 apps/web/src/
   main.tsx, router.tsx (lazy routes + guards)
@@ -123,6 +138,7 @@ pnpm db:generate      # after changing apps/api/src/db/schema.ts → new SQL mig
 
 ## Next steps
 
-1. **Module 2 — Roles, Teams and Hierarchy:** teams + team_members tables, reporting lines (`reports_to_id`) with cycle check, supervisor scope (recursive query) as middleware, change role / suspend / remove (FR-2.1–2.7), org chart, invite into a team (`invitations.team_id`).
-2. Then Module 3 (projects, sections, tasks) and Module 4 (pipelines) together, since tasks need stages.
-3. Before the pilot: real email provider (free tier), Google sign-in, deploy to the Oracle Always Free VM.
+1. **Modules 3 + 4 — projects, sections, tasks and the pipeline engine** (pipelines + stages with rules, task assignments per stage, pass / send back, transitions log). Use `scopeOf` for "Supervisors assign within scope".
+2. Module 5 (timers) and Module 6 (bug reports), then the live board (Module 7 v1) — the pilot needs all of Phase 1.
+3. When Modules 3–5 exist, extend suspend/remove (FR-2.7) to stop running timers and list open assignments.
+4. Before the pilot: real email provider, Google sign-in, deploy to the Oracle Always Free VM.

@@ -87,6 +87,9 @@ How to apply it:
 - **Landing / auth visuals:** reuse `pages/landing/effects.tsx` (`InView`, `Scramble`, `Chip`, `Roll`, `Ticker`, `DitherCanvas`). Every animation must pause off-screen and respect `prefers-reduced-motion`.
 - **Routes:** `/` is the public landing page; `/app` sends a signed-in user to their last workspace. Post-login redirects go to `/app`.
 - **After changing the DB schema:** run `pnpm db:generate`. The API dev watcher restarts on new `.sql` files and applies them on start.
+- **Raw SQL:** use ``db.execute(sql`…`)`` and wrap the result with `rowsOf()` (`lib/sql.ts`) — postgres.js and PGlite return different shapes.
+- **Scope checks:** use `scopeOf(db, orgId, membership)` from `modules/members/scope.ts` whenever a Supervisor acts on other people (null = whole org for Admin/Owner).
+- **Dev database:** PGlite is fine day to day but less robust than a real server. If it ever fails to start ("PGlite failed to initialize"), move `apps/api/.data/pglite` aside and restart; re-seed test accounts. For heavier use, point `DATABASE_URL` at the local PostgreSQL 18.
 - **Every new behaviour gets an API integration test** in `apps/api/test/` (they run against in-memory PGlite in ~1 s).
 
 ## 7. Conventions
@@ -115,3 +118,9 @@ How to apply it:
 | 2026-11-28 | Landing page design language adapted from the reference site (nextartai.co.kr): layout, type scale, motion — not its copy, art or brand | Owner's chosen reference; Muster keeps its own identity |
 | 2026-11-28 | Web fonts allowed on landing/auth only (self-hosted, Latin subset) | The reference design depends on them; the app stays on system fonts for speed |
 | 2026-11-28 | "Keep me signed in": `auth_sessions.persistent`, cookie without Max-Age when false | Matches the reference login; shared computers |
+| 2026-11-29 | `activity_log` created in Module 2 (spec lists it under Module 14) | FR-2.2 requires role changes to be audited; one helper (`lib/audit.ts`) used everywhere from now on |
+| 2026-11-29 | Supervisors must pick a team they lead when inviting | FR-1.4 business rule became enforceable once teams existed |
+| 2026-11-29 | A Supervisor with active reports or led teams cannot be demoted to Member (409) | Avoids orphaned hierarchy; the admin reassigns first |
+| 2026-11-29 | Removing a member unlinks their reports and team leads, deletes their team memberships, keeps the membership row (`status = left`) | History stays; nobody reports to a departed person |
+| 2026-11-29 | PGlite: CHECKPOINT after migrations, every 30 s and on shutdown; broken dev DB moved to `.data/pglite-broken-2026-11-29` | A hard kill on Windows corrupted the dev DB; with checkpoints it now recovers cleanly |
+

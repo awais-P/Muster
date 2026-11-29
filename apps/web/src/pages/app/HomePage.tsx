@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, CheckCircle2, Circle, Clock3, Globe2, Lock, UserPlus, Users, X } from 'lucide-react';
+import { Link } from 'react-router';
 import { atLeast, ROLE_LABEL } from '@muster/shared/client';
 import { InviteDialog } from '../../components/InviteDialog';
 import { Badge, Button, Card, CardHeader, Spinner } from '../../components/ui';
@@ -74,6 +75,9 @@ export default function HomePage() {
                     <span className="flex-1" />
                     {!item.done && item.available && item.key === 'invite' && canInvite && (
                       <Button size="sm" variant="secondary" onClick={() => setInviting(true)}>Invite</Button>
+                    )}
+                    {!item.done && item.available && item.key === 'team' && isAdmin && (
+                      <Link to={`/o/${org.slug}/teams`}><Button size="sm" variant="secondary">Create team</Button></Link>
                     )}
                     {!item.available && <Badge>Coming soon</Badge>}
                   </li>

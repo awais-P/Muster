@@ -30,8 +30,13 @@ export const useSession = () => useQuery(sessionQuery);
 
 export const orgQuery = (slug: string) =>
   queryOptions({ queryKey: ['org', slug], queryFn: () => unwrap(api.o[':slug'].$get({ param: { slug } })) });
-export const membersQuery = (slug: string) =>
-  queryOptions({ queryKey: ['org', slug, 'members'], queryFn: () => unwrap(api.o[':slug'].members.$get({ param: { slug } })) });
+const fetchMembers = (slug: string) => unwrap(api.o[':slug'].members.$get({ param: { slug } }));
+const fetchTeams = (slug: string) => unwrap(api.o[':slug'].teams.$get({ param: { slug } }));
+export type Member = Awaited<ReturnType<typeof fetchMembers>>['members'][number];
+export type TeamInfo = Awaited<ReturnType<typeof fetchTeams>>['teams'][number];
+
+export const membersQuery = (slug: string) => queryOptions({ queryKey: ['org', slug, 'members'], queryFn: () => fetchMembers(slug) });
+export const teamsQuery = (slug: string) => queryOptions({ queryKey: ['org', slug, 'teams'], queryFn: () => fetchTeams(slug) });
 export const invitationsQuery = (slug: string) =>
   queryOptions({ queryKey: ['org', slug, 'invitations'], queryFn: () => unwrap(api.o[':slug'].invitations.$get({ param: { slug } })) });
 export const sessionsQuery = queryOptions({ queryKey: ['me', 'sessions'], queryFn: () => unwrap(api.me.sessions.$get()) });

@@ -85,8 +85,9 @@ describe('FR-1.4 / FR-1.5 invitations', () => {
     const sup = await h.call('POST', '/auth/login', { body: { email: 'sup1@acme.test', password: 'correct horse battery' } });
     const asAdmin = await h.call('POST', '/o/acme/invitations', { token: sup.body.accessToken, body: { kind: 'link', role: 'admin' } });
     expect(asAdmin.status).toBe(403);
-    const asMember = await h.call('POST', '/o/acme/invitations', { token: sup.body.accessToken, body: { kind: 'link', role: 'member' } });
-    expect(asMember.status).toBe(201);
+    // Supervisors must invite into a team they lead (FR-1.4); without a team it is refused.
+    const noTeam = await h.call('POST', '/o/acme/invitations', { token: sup.body.accessToken, body: { kind: 'link', role: 'member' } });
+    expect(noTeam.status).toBe(403);
 
     const dev = await h.call('POST', '/auth/login', { body: { email: 'dev@acme.test', password: 'correct horse battery' } });
     expect((await h.call('POST', '/o/acme/invitations', { token: dev.body.accessToken, body: { kind: 'link', role: 'member' } })).status).toBe(403);

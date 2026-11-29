@@ -15,6 +15,13 @@
       "when": 1795828688818,
       "tag": "0001_session_persistent",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795970485952,
+      "tag": "0002_teams_audit",
+      "breakpoints": true
     }
   ]
 }
