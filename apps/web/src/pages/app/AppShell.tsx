@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Check, ChevronsUpDown, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
+  Check, ChevronsUpDown, Clock, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate, useOutletContext, useParams } from 'react-router';
 import { atLeast, ROLE_LABEL, type Role } from '@muster/shared/client';
 import { LogoMark } from '../../components/brand';
 import { Menu, MenuItem } from '../../components/overlays';
+import { TimerPill } from '../../components/timer';
 import { Avatar, Badge, Button, cx, FullPageSpinner } from '../../components/ui';
 import { api, errorMessage, setAccessToken, unwrap } from '../../lib/api';
 import { rememberOrg, useSession, type OrgSummary, type Session } from '../../lib/queries';
@@ -41,8 +42,9 @@ export default function AppShell() {
   const base = `/o/${org.slug}`;
   const nav: NavDef[] = [
     { to: base, label: 'Home', icon: <House /> },
-    { label: 'My tasks', icon: <ListChecks />, soon: true },
-    { label: 'Projects', icon: <FolderKanban />, soon: true },
+    { to: `${base}/my-tasks`, label: 'My tasks', icon: <ListChecks /> },
+    { to: `${base}/projects`, label: 'Projects', icon: <FolderKanban /> },
+    { to: `${base}/time`, label: 'Time', icon: <Clock /> },
     { label: 'Rooms', icon: <DoorOpen />, soon: true },
     { label: 'Dashboard', icon: <Gauge />, minRole: 'supervisor', soon: true },
     { to: `${base}/teams`, label: 'Teams', icon: <UsersRound /> },
@@ -52,7 +54,10 @@ export default function AppShell() {
 
   const sidebar = (
     <div className="h-full flex flex-col bg-surface-1 border-r border-border">
-      <div className="p-3 border-b border-border"><OrgSwitcher current={org} orgs={session.organizations} /></div>
+      <div className="p-3 border-b border-border space-y-2">
+        <OrgSwitcher current={org} orgs={session.organizations} />
+        <TimerPill slug={org.slug} />
+      </div>
       <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5" aria-label="Main">
         {nav.filter((n) => !n.minRole || atLeast(org.role, n.minRole)).map((n) =>
           n.to && !n.soon ? (
@@ -90,7 +95,8 @@ export default function AppShell() {
             {navOpen ? <X className="size-5" /> : <MenuIcon className="size-5" />}
           </button>
           <LogoMark size={24} />
-          <span className="font-medium truncate">{org.name}</span>
+          <span className="font-medium truncate flex-1">{org.name}</span>
+          <div className="max-w-[55%]"><TimerPill slug={org.slug} compact /></div>
         </header>
         {!session.user.emailVerified && <VerifyBanner email={session.user.email} />}
         <main className="flex-1 overflow-y-auto">

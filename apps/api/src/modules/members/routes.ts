@@ -9,6 +9,7 @@ import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { validate } from '../../lib/validate';
 import { requireAuth, requireMember } from '../../middleware/auth';
 import { inScope, scopeOf, wouldCreateCycle } from './scope';
+import { stopForMember } from '../time/service';
 
 type Target = { id: string; role: Role; status: string; userId: string };
 
@@ -45,6 +46,7 @@ export const memberRoutes = (deps: Deps) => {
       const target = await loadTarget(tx, org.id, id);
       if (!canManage(actor, target)) throw forbidden(target.role === 'owner' ? 'The Owner cannot be suspended or removed' : 'Admins cannot change other Admins');
       if (target.status === status) return { ok: true };
+      if (status !== 'active') await stopForMember(tx, target.id, 'supervisor'); // a suspended person cannot keep a clock running
       if (status === 'left') {
         const [reports, led] = await Promise.all([
           tx.update(memberships).set({ reportsToId: null }).where(eq(memberships.reportsToId, target.id)).returning({ id: memberships.id }),

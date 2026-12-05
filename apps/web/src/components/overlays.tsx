@@ -56,7 +56,7 @@ export function Dialog({ open, onClose, title, description, children, width = 46
     if (open && !d.open) {
       d.showModal();
       // showModal() focuses the first button (the close icon); put the cursor in the first field instead.
-      d.querySelector<HTMLElement>('input:not([readonly]), select, textarea')?.focus();
+      (d.querySelector<HTMLElement>('[data-autofocus]') ?? d.querySelector<HTMLElement>('input:not([readonly]), select, textarea'))?.focus();
     }
     if (!open && d.open) d.close();
   }, [open]);

@@ -9,7 +9,11 @@ import { devRoutes } from './modules/dev/routes';
 import { orgInvitationRoutes, publicInvitationRoutes } from './modules/invitations/routes';
 import { memberRoutes } from './modules/members/routes';
 import { orgRoutes, orgScopedRoutes } from './modules/orgs/routes';
+import { pipelineRoutes } from './modules/projects/pipeline-routes';
+import { projectRoutes } from './modules/projects/routes';
+import { myTaskRoutes, projectTaskRoutes, taskRoutes } from './modules/tasks/routes';
 import { teamRoutes } from './modules/teams/routes';
+import { timeRoutes } from './modules/time/routes';
 
 export function createApp(deps: Deps) {
   const api = new Hono<AppEnv>()
@@ -19,6 +23,12 @@ export function createApp(deps: Deps) {
     .route('/o/:slug/invitations', orgInvitationRoutes(deps))
     .route('/o/:slug/members', memberRoutes(deps))
     .route('/o/:slug/teams', teamRoutes(deps))
+    .route('/o/:slug/pipelines', pipelineRoutes(deps))
+    .route('/o/:slug/projects/:key/tasks', projectTaskRoutes(deps))
+    .route('/o/:slug/projects', projectRoutes(deps))
+    .route('/o/:slug/tasks', taskRoutes(deps))
+    .route('/o/:slug/my-tasks', myTaskRoutes(deps))
+    .route('/o/:slug/time', timeRoutes(deps))
     .route('/o/:slug', orgScopedRoutes(deps))
     .route('/invitations', publicInvitationRoutes(deps))
     .route('/dev', devRoutes(deps));

@@ -90,6 +90,11 @@ How to apply it:
 - **Raw SQL:** use ``db.execute(sql`…`)`` and wrap the result with `rowsOf()` (`lib/sql.ts`) — postgres.js and PGlite return different shapes.
 - **Scope checks:** use `scopeOf(db, orgId, membership)` from `modules/members/scope.ts` whenever a Supervisor acts on other people (null = whole org for Admin/Owner).
 - **Dev database:** PGlite is fine day to day but less robust than a real server. If it ever fails to start ("PGlite failed to initialize"), move `apps/api/.data/pglite` aside and restart; re-seed test accounts. For heavier use, point `DATABASE_URL` at the local PostgreSQL 18.
+- **Vite "Found another Vite dev process" with nothing running:** a stale lock in `apps/web/node_modules/.vite/lock/` — delete the JSON file there.
+- **Stage changes only through `modules/tasks/engine.ts`** (passStage, sendBack, skipStage, cancelTask, reopenTask), inside a transaction with the task row locked. Never update `tasks.current_stage_id` anywhere else.
+- **Dialogs:** add `data-autofocus` to the field that should get the cursor when it is not the first one.
+- **Editing docs with scripts:** every replace must assert its anchor exists (a silent no-op once dropped the Module 3 section of PROGRESS.md).
+- **Timers stop only through `modules/time/service.ts`** (`stopEntries` and helpers), which also updates the totals; any code that moves a task or removes a person must call it in the same transaction.
 - **Every new behaviour gets an API integration test** in `apps/api/test/` (they run against in-memory PGlite in ~1 s).
 
 ## 7. Conventions
@@ -123,4 +128,21 @@ How to apply it:
 | 2026-11-29 | A Supervisor with active reports or led teams cannot be demoted to Member (409) | Avoids orphaned hierarchy; the admin reassigns first |
 | 2026-11-29 | Removing a member unlinks their reports and team leads, deletes their team memberships, keeps the membership row (`status = left`) | History stays; nobody reports to a departed person |
 | 2026-11-29 | PGlite: CHECKPOINT after migrations, every 30 s and on shutdown; broken dev DB moved to `.data/pglite-broken-2026-11-29` | A hard kill on Windows corrupted the dev DB; with checkpoints it now recovers cleanly |
+| 2026-12-05 | Pipeline tables + templates built in Module 3 (spec: Module 4) | Tasks need a current stage; Module 4 adds the transition engine and editor on the same tables |
+| 2026-12-05 | Every member can view all projects and tasks; only managers edit | Same transparency as the shared sheet; time and scores stay private (BR-17) |
+| 2026-12-05 | Task numbers come from `projects.next_number` bumped with UPDATE … RETURNING | Atomic under concurrency without a sequence per project |
+| 2026-12-05 | Search = prefix `to_tsquery('simple')` on a generated tsvector (title + CRF) + number / CRF prefix match | Search-as-you-type, GIN-indexed, no extension needed (works on PGlite and PG 18) |
+| 2026-12-06 | Required passes are strict (QA "needs 2" waits for two people even if one is assigned) | That is the point of the two-tester rule; a supervisor can pass the stage for the team |
+| 2026-12-06 | A supervisor passing a stage marks the remaining open assignments `skipped`, not `passed` | Keeps first-pass / quality metrics honest |
+| 2026-12-06 | Rounds: entering a stage whose last round was worked on starts round n+1 with the same people | "The previous people get it back"; old passes never count again |
+| 2026-12-06 | New `pipeline_stages.skip_when_no_bugs` flag (Bug Fix stage) | The spec described the behaviour but had no column for it |
+| 2026-12-06 | Supervisors may create pipelines (as copies) and edit their own; templates and the default are Admin-only | FR-4.1 "Supervisors for their teams" without team-owned pipelines |
+| 2026-12-06 | Timeline ordered by `created_at`, then id (UUID v7) | Rows written in one transaction share `now()` |
+| 2026-12-05 | Timer stops add to `tracked_seconds` on the assignment and task in the same transaction | Dashboards read totals, never re-sum raw entries |
+| 2026-12-05 | Overlaps refused by the database (`EXCLUDE USING gist`, needs `btree_gist`); API maps error 23P01 to 409 | Cannot be bypassed by a race or a new code path |
+| 2026-12-05 | A missed check-in ends the entry at the moment the question was asked, not when the job noticed | Unconfirmed time is not counted; the member can request it back |
+| 2026-12-05 | Forgotten-time requests: at most 14 days back and 16 hours each, on a task you were assigned to | Spec gives no limits; keeps requests reviewable |
+| 2026-12-05 | Timesheet days follow the org time zone; an entry counts on the day it started | Simple and stable; night shifts crossing midnight are rare for the pilot |
+| 2026-12-05 | Only approved weeks are locked; submitted weeks can still be corrected by a supervisor | Lets a reviewer fix a mistake before approving |
+| 2026-12-05 | Per-person tracked time on a task is hidden from non-managers (task total stays visible) | Avoids peer comparison; supervisors still see everything in scope |
 

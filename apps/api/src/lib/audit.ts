@@ -5,7 +5,7 @@ export type AuditEntry = {
   orgId: string;
   actorId: string | null;
   action: string; // e.g. member.role_changed, team.created
-  entityType: 'member' | 'team' | 'org' | 'invitation';
+  entityType: 'member' | 'team' | 'org' | 'invitation' | 'project' | 'task' | 'time';
   entityId: string;
   changes?: Record<string, unknown>;
 };

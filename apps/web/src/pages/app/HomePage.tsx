@@ -79,6 +79,9 @@ export default function HomePage() {
                     {!item.done && item.available && item.key === 'team' && isAdmin && (
                       <Link to={`/o/${org.slug}/teams`}><Button size="sm" variant="secondary">Create team</Button></Link>
                     )}
+                    {!item.done && item.available && (item.key === 'project' || item.key === 'assign') && (
+                      <Link to={`/o/${org.slug}/projects`}><Button size="sm" variant="secondary">{item.key === 'project' ? 'New project' : 'Open projects'}</Button></Link>
+                    )}
                     {!item.available && <Badge>Coming soon</Badge>}
                   </li>
                 ))}

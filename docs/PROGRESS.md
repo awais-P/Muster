@@ -6,20 +6,20 @@ Rules and decisions: [IMPORTANT_NOTES.md](IMPORTANT_NOTES.md).
 
 Status legend: ✅ done · 🟡 in progress · ⬜ not started · ⏸ deferred (reason given)
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-12-06_
 
 ---
 
 ## Current focus
 
-Modules 1 and 2 are built and tested. **Next: Modules 3 + 4 together — projects, tasks and the pipeline engine.**
+Modules 1–5 are built and tested. **Next: Module 6 — bug reports (switches on the open-bug gate and the Bug Fix stage).**
 
 ## Phases
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Foundation | Monorepo, DB + migrations, auth, organizations, invitations | ✅ (deploy to Oracle VM pending, done at pilot time) |
-| 1. Tasks and Time | Modules 2, 3, 4, 5, 6, 7 (v1), 12 (basic) | 🟡 Module 2 done |
+| 1. Tasks and Time | Modules 2, 3, 4, 5, 6, 7 (v1), 12 (basic) | 🟡 Modules 2–5 done |
 | Pilot 1 | Own team, one project | ⬜ |
 | 2. Presence | Modules 8, 9, 10, 12 | ⬜ |
 | 3. Meetings | Module 11 (LiveKit) | ⬜ |
@@ -33,9 +33,9 @@ Modules 1 and 2 are built and tested. **Next: Modules 3 + 4 together — project
 |---|---|---|
 | 1 | Organization, Authentication and Onboarding | ✅ (Google sign-in ⏸) |
 | 2 | Roles, Teams and Hierarchy | ✅ (role-change notifications wait for Module 12) |
-| 3 | Projects and Task Management | ⬜ |
-| 4 | Workflow Pipeline Engine | ⬜ |
-| 5 | Time Tracking | ⬜ |
+| 3 | Projects and Task Management | ✅ core (attachments, bulk actions, Ctrl+K deferred) |
+| 4 | Workflow Pipeline Engine | ✅ (open-bug gate switches on with Module 6) |
+| 5 | Time Tracking | ✅ (disconnect pause → Module 9, day-end stop → Module 10) |
 | 6 | Bug Reports (BTR) | ⬜ |
 | 7 | Supervisor Dashboard and Live Board | ⬜ |
 | 8 | Rooms and Access Control | ⬜ |
@@ -79,7 +79,7 @@ Also built: `GET /o/:slug/members` + Members page (read-only list; role changes 
 **Bundle:** entry chunk 117 KB gzipped (target ≤ 200 KB); every page is a lazy chunk of 1–5 KB.
 
 ### Database (migration `apps/api/drizzle/0000_init.sql`)
-`organizations`, `users`, `auth_sessions`, `memberships`, `invitations`, `email_tokens` — see `apps/api/src/db/schema.ts`. Migration `0001_session_persistent.sql` adds `auth_sessions.persistent`; `0002_teams_audit.sql` adds `teams`, `team_members`, `invitations.team_id`, `activity_log`.
+`organizations`, `users`, `auth_sessions`, `memberships`, `invitations`, `email_tokens` — see `apps/api/src/db/schema.ts`. Migration `0001_session_persistent.sql` adds `auth_sessions.persistent`; `0002_teams_audit.sql` adds `teams`, `team_members`, `invitations.team_id`, `activity_log`; `0003_projects_tasks.sql` adds pipelines, stages, projects, sections, tasks, task_assignments, task_comments.
 
 ---
 
@@ -98,6 +98,69 @@ Also built: `GET /o/:slug/members` + Members page (read-only list; role changes 
 Also: invitations can target a team (`invitations.team_id`); supervisors must invite into a team they lead. `activity_log` audit table + `lib/audit.ts` (viewer comes with Module 14). Checklist "Create your first team" is live.
 **Tests:** `apps/api/test/teams.test.ts` — 15 tests (37 total).
 
+---
+
+## Module 3 detail
+
+| FR | Requirement | Status | Where (API / UI) |
+|---|---|---|---|
+| FR-3.1 | Projects with key, team, pipeline | ✅ | `GET/POST /o/:slug/projects`, `GET/PATCH /projects/:key` · `ProjectsPage` |
+| FR-3.2 | Sections (sheet group rows) | ✅ | `POST/PATCH/DELETE /projects/:key/sections` · "Section" button |
+| FR-3.3 | Create tasks (Supervisor+), numbered ERP-1… atomically | ✅ | `POST /projects/:key/tasks` · `NewTaskDialog` |
+| FR-3.4 | Assign per stage; Supervisors within scope (BR-1) | ✅ | `PUT /tasks/:id/stages/:stageId/assignees` · task panel "Assignees by stage" |
+| FR-3.5 | Sheet-like list view | ✅ | `ProjectPage` → `ListView` |
+| FR-3.6 | Board + My tasks | ✅ | `BoardView`, `GET /my-tasks` · `MyTasksPage` |
+| FR-3.7 | Search (words, ERP-42, CRF #) + filters | ✅ | `GET /projects/:key/tasks?q&stageId&assigneeId&priority…` (GIN tsvector) |
+| FR-3.8 | Task detail | ✅ | `GET/PATCH /tasks/:id` (optimistic `version`) · `TaskPanel` |
+| FR-3.9 | Comments (+ attachments, @mentions) | ✅ comments · ⏸ attachments (needs storage) · ⏸ mention notifications (Module 12) | `POST/DELETE /tasks/:id/comments` |
+| FR-3.10 | Bulk actions | ⏸ later | — |
+| FR-3.11 | Ctrl/Cmd + K command menu, single-key actions | ⏸ later | — |
+
+Who manages a project: Owner/Admin always; a Supervisor when the project has no team, its team is one they lead, or they created it (`canManageProject`). Everyone in the org can view projects and tasks.
+**Tests:** `apps/api/test/tasks.test.ts` — 16 tests.
+
+---
+
+## Module 5 detail
+
+| FR | Requirement | Status | Where (API / UI) |
+|---|---|---|---|
+| FR-5.1 | One-tap start on my current assignment | ✅ | `POST /o/:slug/time/timer/start` · play button in My tasks and the task panel |
+| FR-5.2 | Pause / resume | ✅ | `POST /time/timer/pause`; resume = start again (new entry) · pause in the sidebar pill |
+| FR-5.3 | One running timer per person; starting another switches | ✅ | partial unique index + `switch_task` end reason |
+| FR-5.4 | Timers stop when the work moves on | ✅ | engine: pass (`stop`), send back / skip / cancel / manager pass (`supervisor`); unassign and suspend/remove (`supervisor`) |
+| FR-5.5 | Server clock, no overlaps | ✅ | `now()` everywhere; `EXCLUDE USING gist` on (member, tstzrange) |
+| FR-5.6 | "Still working?" check-in; max-hours stop | ✅ | `runTimerJobs()` every 60 s (`index.ts`); unanswered for 10 min → ends at the moment asked; `max_timer_hours` cap · pill prompt |
+| FR-5.7 | Totals per assignment and task | ✅ | `tracked_seconds` updated in the same transaction as each stop/edit |
+| FR-5.8 | Forgotten-time requests with approval | ✅ | `POST/GET/DELETE /time/requests`, `POST /requests/:id/decide` (≤14 days back, ≤16 h, not self, no overlap) · Request time dialog, Approvals tab |
+| FR-5.9 | Supervisor corrections with reason (audited) | ✅ | `PATCH/DELETE /time/entries/:id` · pencil / bin on entries |
+| FR-5.10 | Weekly timesheet, submit / approve / reject, locked once approved | ✅ | `GET /time/timesheet`, `POST /timesheet/submit|decide|reopen` (reopen = Admin) · `TimePage` |
+| — | Disconnect auto-pause, end-of-day stop | ⏸ | Module 9 (presence) and Module 10 (attendance) |
+
+Per-person tracked time on a task is shown only to that person and the project's managers; the task total is visible to all.
+Migration: `0005_time_tracking.sql` (`time_entries`, `time_requests`, `timesheets`; needs the `btree_gist` extension, loaded in PGlite via `@electric-sql/pglite/contrib/btree_gist`).
+**Tests:** `apps/api/test/time.test.ts` — 6 tests (69 total).
+
+---
+
+## Module 4 detail
+
+| FR | Requirement | Status | Where (API / UI) |
+|---|---|---|---|
+| FR-4.1 | Pipelines from templates / copies | ✅ | `GET/POST /o/:slug/pipelines` · `PipelinesPage` (New pipeline = copy) |
+| FR-4.2 | Stage settings (kind, passes, send back, default assignee, rules) | ✅ | `PUT /pipelines/:id/stages` · stage editor |
+| FR-4.3 | Pass a stage; advance when required passes are met | ✅ | `POST /tasks/:id/pass` · "Pass {stage}" / "Pass stage for the team" |
+| FR-4.4 | Send back with a reason; new round with the same people | ✅ | `POST /tasks/:id/send-back` · Send back dialog |
+| FR-4.5 | Open-bug gate | 🟡 wired; `openBugCount()` returns 0 until Module 6 | `modules/tasks/engine.ts` |
+| FR-4.6 | Separation of duties, override with logged reason | ✅ | assignees PUT → `SEPARATION_OF_DUTIES` / `overrideReason` |
+| FR-4.7 | Auto-skip Bug Fix; supervisor skip with reason | ✅ | `skip_when_no_bugs` stage flag · `POST /tasks/:id/skip` |
+| FR-4.8 | Timeline of every stage change | ✅ | `task_transitions` · task panel "Timeline" |
+| FR-4.9 | Change a live pipeline; remove a stage only when empty | ✅ | `PUT /pipelines/:id/stages` (409 when tasks are in it) |
+
+Also: cancel and reopen with reasons (`POST /tasks/:id/cancel|reopen`), make default / archive pipelines.
+Migrations: `0003_projects_tasks.sql` (pipelines, stages, projects, sections, tasks, assignments, comments), `0004_pipeline_engine.sql` (`task_transitions`, `skip_when_no_bugs`).
+**Tests:** `apps/api/test/pipeline.test.ts` — 10 tests (63 total).
+
 ## Code map
 
 ```
@@ -108,7 +171,7 @@ apps/api/src/
   env.ts              config from env vars (all have dev defaults)
   db/schema.ts        Drizzle schema   db/client.ts  PGlite or Postgres   db/migrate.ts
   middleware/auth.ts  requireAuth (JWT, no DB hit), requireMember (org + role), clientIp
-  modules/auth|account|orgs|invitations|members|teams|dev/   routes (+ service.ts, members/scope.ts)
+  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
   lib/                ids (uuidv7), crypto, password (argon2id), errors, validate, rate-limit, mailer
 apps/web/src/
   main.tsx, router.tsx (lazy routes + guards)
@@ -116,7 +179,11 @@ apps/web/src/
   lib/queries.ts      TanStack Query keys/options, session
   components/         ui.tsx (Button, Input, Field, Card, Badge, Notice, Avatar…), overlays.tsx (Menu, Dialog), brand.tsx, InviteDialog.tsx
   pages/auth/*        login, signup, forgot/reset, verify, invite
-  pages/app/*         AppShell, HomePage, MembersPage, AccountPage, CreateOrgPage
+  components/work.tsx PriorityBadge, StageChip, AvatarStack, DueDate
+  components/timer.tsx timerQuery, TimerPill (sidebar / mobile header), TimerButton (play/pause)
+  pages/app/*         AppShell, HomePage, MembersPage, TeamsPage, AccountPage, CreateOrgPage,
+                      ProjectsPage, ProjectPage (list/board), TaskPanel + TaskActions (pass/send back/timeline),
+                      MyTasksPage, PipelinesPage, TimePage (week grid, entries, requests, approvals)
 packages/shared/src   roles, Zod schemas (index), zod-free browser entry (client.ts)
 ```
 
@@ -138,7 +205,8 @@ pnpm db:generate      # after changing apps/api/src/db/schema.ts → new SQL mig
 
 ## Next steps
 
-1. **Modules 3 + 4 — projects, sections, tasks and the pipeline engine** (pipelines + stages with rules, task assignments per stage, pass / send back, transitions log). Use `scopeOf` for "Supervisors assign within scope".
-2. Module 5 (timers) and Module 6 (bug reports), then the live board (Module 7 v1) — the pilot needs all of Phase 1.
-3. When Modules 3–5 exist, extend suspend/remove (FR-2.7) to stop running timers and list open assignments.
-4. Before the pilot: real email provider, Google sign-in, deploy to the Oracle Always Free VM.
+1. **Module 6 — bug reports (BTR):** report bugs against a task, severity, fix/verify loop; switches on the open-bug gate and the Bug Fix stage (`openBugCount()` in `modules/tasks/engine.ts`).
+2. Then the live board (Module 7 v1) and basic notifications (Module 12): time requests and submitted weeks should notify the reviewer.
+3. Deferred from Module 3: attachments (needs object storage), bulk actions, Ctrl+K menu, @mention notifications.
+4. Deferred from Module 5: auto-pause on disconnect (Module 9), stop at end of day (Module 10), org settings page for check-in interval / max hours / manual time (Settings).
+5. Before the pilot: real email provider, Google sign-in, deploy to the Oracle Always Free VM.

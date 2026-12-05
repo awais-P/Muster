@@ -39,6 +39,26 @@ export const membersQuery = (slug: string) => queryOptions({ queryKey: ['org', s
 export const teamsQuery = (slug: string) => queryOptions({ queryKey: ['org', slug, 'teams'], queryFn: () => fetchTeams(slug) });
 export const invitationsQuery = (slug: string) =>
   queryOptions({ queryKey: ['org', slug, 'invitations'], queryFn: () => unwrap(api.o[':slug'].invitations.$get({ param: { slug } })) });
+// ── Projects and tasks (Module 3) ──
+export type TaskFilters = { q?: string; stageId?: string; assigneeId?: string; priority?: 'low' | 'medium' | 'high' | 'urgent' };
+const fetchProject = (slug: string, key: string) => unwrap(api.o[':slug'].projects[':key'].$get({ param: { slug, key } }));
+const fetchProjectTasks = (slug: string, key: string, f: TaskFilters) =>
+  unwrap(api.o[':slug'].projects[':key'].tasks.$get({ param: { slug, key }, query: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }));
+const fetchTask = (slug: string, id: string) => unwrap(api.o[':slug'].tasks[':id'].$get({ param: { slug, id } }));
+export type ProjectData = Awaited<ReturnType<typeof fetchProject>>;
+export type TaskRow = Awaited<ReturnType<typeof fetchProjectTasks>>['tasks'][number];
+export type AssignmentRow = Awaited<ReturnType<typeof fetchProjectTasks>>['assignments'][number];
+export type TaskDetail = Awaited<ReturnType<typeof fetchTask>>;
+export type Stage = ProjectData['stages'][number];
+
+export const pipelinesQuery = (slug: string) => queryOptions({ queryKey: ['org', slug, 'pipelines'], queryFn: () => unwrap(api.o[':slug'].pipelines.$get({ param: { slug } })), staleTime: 5 * 60_000 });
+export const projectsQuery = (slug: string) => queryOptions({ queryKey: ['org', slug, 'projects'], queryFn: () => unwrap(api.o[':slug'].projects.$get({ param: { slug } })) });
+export const projectQuery = (slug: string, key: string) => queryOptions({ queryKey: ['org', slug, 'project', key], queryFn: () => fetchProject(slug, key) });
+export const projectTasksQuery = (slug: string, key: string, f: TaskFilters) =>
+  queryOptions({ queryKey: ['org', slug, 'project', key, 'tasks', f], queryFn: () => fetchProjectTasks(slug, key, f), placeholderData: (prev) => prev });
+export const taskQuery = (slug: string, id: string) => queryOptions({ queryKey: ['org', slug, 'task', id], queryFn: () => fetchTask(slug, id) });
+export const myTasksQuery = (slug: string) => queryOptions({ queryKey: ['org', slug, 'my-tasks'], queryFn: () => unwrap(api.o[':slug']['my-tasks'].$get({ param: { slug } })) });
+
 export const sessionsQuery = queryOptions({ queryKey: ['me', 'sessions'], queryFn: () => unwrap(api.me.sessions.$get()) });
 
 const LAST_ORG = 'muster.lastOrg';

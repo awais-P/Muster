@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { createOrgSchema, ROLE_RANK, slugSchema } from '@muster/shared';
 import type { AppEnv, Deps } from '../../context';
-import { invitations, memberships, organizations, teams } from '../../db/schema';
+import { invitations, memberships, organizations, projects, taskAssignments, tasks, teams } from '../../db/schema';
 import { conflict, forbidden } from '../../lib/errors';
 import { validate } from '../../lib/validate';
 import { requireAuth, requireMember } from '../../middleware/auth';
@@ -48,11 +48,13 @@ export const orgScopedRoutes = (deps: Deps) =>
     .use('*', requireAuth(deps), requireMember(deps))
     .get('/', async (c) => {
       const { org, membership } = c.var.member;
-      const [[details], [memberCount], [inviteCount], [teamCount]] = await Promise.all([
+      const [[details], [memberCount], [inviteCount], [teamCount], [projectCount], [assignedCount]] = await Promise.all([
         deps.db.select().from(organizations).where(eq(organizations.id, org.id)).limit(1),
         deps.db.select({ n: count() }).from(memberships).where(and(eq(memberships.orgId, org.id), eq(memberships.status, 'active'))),
         deps.db.select({ n: count() }).from(invitations).where(and(eq(invitations.orgId, org.id), isNull(invitations.revokedAt))),
         deps.db.select({ n: count() }).from(teams).where(eq(teams.orgId, org.id)),
+        deps.db.select({ n: count() }).from(projects).where(eq(projects.orgId, org.id)),
+        deps.db.select({ n: count() }).from(taskAssignments).innerJoin(tasks, eq(tasks.id, taskAssignments.taskId)).where(eq(tasks.orgId, org.id)),
       ]);
       const d = details!;
       const invited = (memberCount?.n ?? 0) > 1 || (inviteCount?.n ?? 0) > 0;
@@ -68,8 +70,8 @@ export const orgScopedRoutes = (deps: Deps) =>
           items: [
             { key: 'invite', label: 'Invite your team', done: invited, available: true },
             { key: 'team', label: 'Create your first team', done: (teamCount?.n ?? 0) > 0, available: true },
-            { key: 'project', label: 'Create a project from a pipeline template', done: false, available: false },
-            { key: 'assign', label: 'Assign the first task', done: false, available: false },
+            { key: 'project', label: 'Create a project from a pipeline template', done: (projectCount?.n ?? 0) > 0, available: true },
+            { key: 'assign', label: 'Assign the first task', done: (assignedCount?.n ?? 0) > 0, available: true },
           ],
         },
       });

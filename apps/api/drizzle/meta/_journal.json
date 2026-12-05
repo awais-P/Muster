@@ -22,6 +22,27 @@
       "when": 1795970485952,
       "tag": "0002_teams_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796425087313,
+      "tag": "0003_projects_tasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796427114369,
+      "tag": "0004_pipeline_engine",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796428750512,
+      "tag": "0005_time_tracking",
+      "breakpoints": true
     }
   ]
 }
