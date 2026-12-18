@@ -3,6 +3,7 @@ import type { Config } from './env';
 import type { DB } from './db/client';
 import type { Mailer } from './lib/mailer';
 import { RateLimiter } from './lib/rate-limit';
+import type { Hub } from './realtime/hub';
 
 /** Everything a route needs, created once in createApp and passed down (easy to swap in tests). */
 export type Deps = {
@@ -11,6 +12,8 @@ export type Deps = {
   mailer: Mailer;
   /** Session ids revoked since start-up; access tokens for them are refused immediately. */
   revokedSessions: Set<string>;
+  /** Real-time hub: presence, knocks and broadcasts (Socket.io attached in index.ts). */
+  hub: Hub;
   limits: {
     login: RateLimiter; // 5 failures / 15 min per email+IP (FR-1.6)
     signup: RateLimiter; // 10 / hour per IP

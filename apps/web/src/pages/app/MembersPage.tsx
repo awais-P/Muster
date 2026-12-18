@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, Mail, MoreHorizontal, Trash2, UserPlus, Users } from 'lucide-react';
 import { atLeast, ROLE_LABEL, type Role } from '@muster/shared/client';
 import { InviteDialog } from '../../components/InviteDialog';
+import { PresenceAvatar, PresenceLabel, usePresence } from '../../components/presence';
 import { Dialog, Menu, MenuItem } from '../../components/overlays';
 import { Avatar, Badge, Button, Card, CardHeader, cx, EmptyState, Field, Input, Notice, Select, Spinner } from '../../components/ui';
 import { api, errorMessage, unwrap } from '../../lib/api';
@@ -17,6 +18,7 @@ export default function MembersPage() {
   const { org, session } = useShell();
   const canInvite = atLeast(org.role, 'supervisor');
   const members = useQuery(membersQuery(org.slug));
+  const presence = usePresence(org.slug);
   const teams = useQuery(teamsQuery(org.slug));
   const invites = useQuery({ ...invitationsQuery(org.slug), enabled: canInvite });
   const [tab, setTab] = useState<'people' | 'chart'>('people');
@@ -85,7 +87,7 @@ export default function MembersPage() {
                 const manager = m.reportsToId ? byId.get(m.reportsToId) : undefined;
                 return (
                   <li key={m.id} className={cx('flex items-center gap-3.5 px-5 py-3', m.status !== 'active' && 'opacity-60')}>
-                    <Avatar name={m.fullName} size={34} />
+                    <PresenceAvatar name={m.fullName} state={m.status === 'active' ? presence.get(m.id)?.state : undefined} size={34} />
                     <div className="min-w-0 flex-1">
                       <p className="font-medium truncate">
                         {m.fullName}{m.userId === session.user.id && <span className="text-faint font-normal"> (you)</span>}
@@ -94,6 +96,7 @@ export default function MembersPage() {
                       <p className="text-[12.5px] text-muted truncate">
                         {m.email}{manager && <> · reports to {manager.fullName}</>}
                       </p>
+                      {m.status === 'active' && <PresenceLabel p={presence.get(m.id)} />}
                       {m.teamIds.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1">{m.teamIds.map((t) => <Badge key={t} className="h-5 text-[11px]">{teamName.get(t) ?? 'Team'}</Badge>)}</div>
                       )}

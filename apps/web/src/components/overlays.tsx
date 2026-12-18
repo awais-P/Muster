@@ -50,6 +50,14 @@ export function Dialog({ open, onClose, title, description, children, width = 46
   open: boolean; onClose: () => void; title: string; description?: ReactNode; children: ReactNode; width?: number;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const downOnBackdrop = useRef(false);
+  const titleId = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (!d || !open) return;
+    const back = document.activeElement as HTMLElement | null;
+    return () => { if (d.open) d.close(); if (back?.isConnected) back.focus(); };
+  }, [open]);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -61,14 +69,16 @@ export function Dialog({ open, onClose, title, description, children, width = 46
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}
+    <dialog ref={ref} onClose={onClose} aria-labelledby={titleId}
+      onMouseDown={(e) => { downOnBackdrop.current = e.target === ref.current; }}
+      onClick={(e) => { if (e.target === ref.current && downOnBackdrop.current) onClose(); }}
       className="m-auto rounded-2xl bg-surface-2 border border-border-strong text-text p-0 shadow-2xl shadow-black/70 backdrop:bg-black/70 backdrop:backdrop-blur-[2px] max-w-[calc(100vw-32px)]"
       style={{ width }}>
       {open && (
         <div className="p-6">
           <div className="flex items-start justify-between gap-4 mb-5">
             <div>
-              <h2 className="text-[17px] font-semibold">{title}</h2>
+              <h2 id={titleId} className="text-[17px] font-semibold">{title}</h2>
               {description && <p className="text-[13px] text-muted mt-1">{description}</p>}
             </div>
             <button onClick={onClose} aria-label="Close" className="text-faint hover:text-text p-1 -m-1 rounded-md cursor-pointer"><X className="size-4.5" /></button>

@@ -14,6 +14,7 @@ import { rowsOf } from '../../lib/sql';
 import { validate } from '../../lib/validate';
 import { requireAuth, requireMember } from '../../middleware/auth';
 import { inScope, scopeOf } from '../members/scope';
+import { applyWorkdayCorrection } from '../attendance/service';
 import { addToTotals, assertManualAllowed, startTimer, stopForMember } from './service';
 
 type Me = MemberCtx['membership'];
@@ -48,14 +49,28 @@ async function assertWeekOpen(db: DB | Tx, membershipId: string, tz: string, ...
   }
 }
 
+/** Owners/Admins have "everyone" scope, so an id from another organization must be refused explicitly. */
+async function assertInOrg(db: DB | Tx, orgId: string, memberId: string) {
+  const [m] = await db.select({ id: memberships.id }).from(memberships).where(and(eq(memberships.id, memberId), eq(memberships.orgId, orgId))).limit(1);
+  if (!m) throw notFound('Member not found');
+}
+
+/** True while the week (org time zone) has not finished yet. */
+async function weekNotOver(db: DB | Tx, tz: string, week: string) {
+  const r = rowsOf<{ open: boolean }>(await db.execute(sql`SELECT ((${week}::date + 7)::timestamp AT TIME ZONE ${tz}) > now() AS open`));
+  return !!r[0]?.open;
+}
+
 /** You may see your own time; Supervisors see people in their scope; Owners/Admins see everyone. */
 async function assertCanView(db: DB | Tx, orgId: string, me: Me, memberId: string) {
   if (memberId === me.id) return;
+  await assertInOrg(db, orgId, memberId);
   if (!inScope(await scopeOf(db, orgId, me), memberId)) throw forbidden('You can only see time for people you supervise');
 }
 /** Reviewing (approve / correct) needs scope and is never allowed on your own time (BR-6). */
 async function assertCanReview(db: DB | Tx, orgId: string, me: Me, memberId: string) {
   if (memberId === me.id) throw forbidden('Someone else has to review your own time');
+  await assertInOrg(db, orgId, memberId);
   if (!atLeast(me.role, 'supervisor') || !inScope(await scopeOf(db, orgId, me), memberId)) throw forbidden('You can only review time for people you supervise');
 }
 
@@ -66,7 +81,9 @@ async function loadEntry(db: DB | Tx, orgId: string, id: string) {
 }
 
 export const timeRoutes = (deps: Deps) => {
-  const { db } = deps;
+  const { db, hub } = deps;
+  /** Other devices refresh their timer; presence (Working) updates. */
+  const changed = (orgId: string, membershipId: string) => { hub.emit(`user:${membershipId}`, 'timer'); hub.touch(orgId, membershipId); };
 
   /** The running timer (if any) plus today's finished seconds — everything the top-bar pill needs, in one call. */
   async function timerState(orgId: string, me: Me) {
@@ -93,11 +110,13 @@ export const timeRoutes = (deps: Deps) => {
     .post('/timer/start', validate('json', startTimerSchema), async (c) => {
       const { org, membership } = c.var.member;
       await db.transaction((tx) => startTimer(tx, org.id, membership, c.req.valid('json').assignmentId)).catch(overlapToConflict);
+      changed(org.id, membership.id);
       return c.json(await timerState(org.id, membership));
     })
     .post('/timer/pause', async (c) => {
       const { org, membership } = c.var.member;
       await db.transaction((tx) => stopForMember(tx, membership.id, 'pause'));
+      changed(org.id, membership.id);
       return c.json(await timerState(org.id, membership));
     })
     /** "Still working?" → yes. Restarts the check-in clock. */
@@ -106,6 +125,7 @@ export const timeRoutes = (deps: Deps) => {
       const done = await db.update(timeEntries).set({ promptedAt: null, confirmedAt: sql`now()` })
         .where(and(eq(timeEntries.membershipId, membership.id), isNull(timeEntries.endedAt))).returning({ id: timeEntries.id });
       if (!done.length) throw badRequest('Your timer already stopped. Request the missing time if you kept working.');
+      changed(org.id, membership.id);
       return c.json(await timerState(org.id, membership));
     })
 
@@ -180,10 +200,10 @@ export const timeRoutes = (deps: Deps) => {
     .get('/requests', async (c) => {
       const { org, membership } = c.var.member;
       const rows = await db.select({
-        id: timeRequests.id, status: timeRequests.status, requestedStart: timeRequests.requestedStart, requestedEnd: timeRequests.requestedEnd,
+        id: timeRequests.id, kind: timeRequests.kind, status: timeRequests.status, requestedStart: timeRequests.requestedStart, requestedEnd: timeRequests.requestedEnd,
         reason: timeRequests.reason, reviewNote: timeRequests.reviewNote, reviewedAt: timeRequests.reviewedAt, createdAt: timeRequests.createdAt,
         taskId: tasks.id, number: tasks.number, title: tasks.title, projectKey: projects.key,
-      }).from(timeRequests).innerJoin(tasks, eq(tasks.id, timeRequests.taskId)).innerJoin(projects, eq(projects.id, tasks.projectId))
+      }).from(timeRequests).leftJoin(tasks, eq(tasks.id, timeRequests.taskId)).leftJoin(projects, eq(projects.id, tasks.projectId))
         .where(and(eq(timeRequests.orgId, org.id), eq(timeRequests.membershipId, membership.id))).orderBy(desc(timeRequests.createdAt)).limit(100);
       return c.json({ requests: rows });
     })
@@ -203,7 +223,10 @@ export const timeRoutes = (deps: Deps) => {
         await assertCanReview(tx, org.id, membership, r.membershipId);
         if (r.status !== 'pending') throw conflict(`This request was already ${r.status}`);
         let timeEntryId: string | null = null;
-        if (approve) {
+        if (approve && r.kind !== 'task_time') {
+          // FR-10.7 attendance correction: same approval rules, applied to the workday instead of a time entry.
+          await applyWorkdayCorrection(tx, org.id, r.membershipId, r.requestedStart, r.requestedEnd);
+        } else if (approve) {
           await assertWeekOpen(tx, r.membershipId, await orgTz(tx, org.id), r.requestedStart);
           const [a] = await tx.select({ id: taskAssignments.id }).from(taskAssignments)
             .where(and(eq(taskAssignments.taskId, r.taskId!), eq(taskAssignments.assigneeId, r.membershipId))).orderBy(desc(taskAssignments.round), desc(taskAssignments.id)).limit(1);
@@ -217,7 +240,7 @@ export const timeRoutes = (deps: Deps) => {
         await tx.update(timeRequests).set({ status: approve ? 'approved' : 'rejected', reviewedBy: membership.id, reviewedAt: new Date(), reviewNote: note ?? null, timeEntryId })
           .where(eq(timeRequests.id, r.id));
         await audit(tx, { orgId: org.id, actorId: membership.id, action: approve ? 'time.request_approved' : 'time.request_rejected', entityType: 'time', entityId: r.id,
-          changes: { memberId: r.membershipId, start: r.requestedStart, end: r.requestedEnd, note } });
+          changes: { kind: r.kind, memberId: r.membershipId, start: r.requestedStart, end: r.requestedEnd, note } });
         return { status: approve ? 'approved' : 'rejected', timeEntryId };
       }).catch(overlapToConflict);
       return c.json(result);
@@ -237,7 +260,7 @@ export const timeRoutes = (deps: Deps) => {
                ((e.started_at AT TIME ZONE ${tz})::date - ${week}::date) AS day,
                sum(extract(epoch FROM (coalesce(e.ended_at, now()) - e.started_at)))::int AS seconds
         FROM time_entries e JOIN tasks t ON t.id = e.task_id JOIN projects p ON p.id = t.project_id
-        WHERE e.membership_id = ${memberId}
+        WHERE e.membership_id = ${memberId} AND e.org_id = ${org.id}
           AND e.started_at >= (${week}::date::timestamp AT TIME ZONE ${tz})
           AND e.started_at <  ((${week}::date + 7)::timestamp AT TIME ZONE ${tz})
         GROUP BY e.task_id, t.number, t.title, p.key, day
@@ -253,13 +276,15 @@ export const timeRoutes = (deps: Deps) => {
       const tasksRows = [...byTask.values()];
       const days = [0, 1, 2, 3, 4, 5, 6].map((i) => tasksRows.reduce((sum, t) => sum + (t.days[i] ?? 0), 0));
       const [sheet] = await db.select({ status: timesheets.status, submittedAt: timesheets.submittedAt, reviewedAt: timesheets.reviewedAt, reviewNote: timesheets.reviewNote })
-        .from(timesheets).where(and(eq(timesheets.membershipId, memberId), eq(timesheets.periodStart, week))).limit(1);
+        .from(timesheets).where(and(eq(timesheets.orgId, org.id), eq(timesheets.membershipId, memberId), eq(timesheets.periodStart, week))).limit(1);
       return c.json({ week, timezone: tz, memberId, status: sheet?.status ?? 'open', submittedAt: sheet?.submittedAt ?? null, reviewedAt: sheet?.reviewedAt ?? null,
         reviewNote: sheet?.reviewNote ?? null, tasks: tasksRows, days, total: days.reduce((a, b) => a + b, 0), canReview: memberId !== membership.id && atLeast(membership.role, 'supervisor') });
     })
     .post('/timesheet/submit', validate('json', submitWeekSchema), async (c) => {
       const { org, membership } = c.var.member;
-      const week = await weekStart(db, await orgTz(db, org.id), c.req.valid('json').week);
+      const tz = await orgTz(db, org.id);
+      const week = await weekStart(db, tz, c.req.valid('json').week);
+      if (week > await weekStart(db, tz, null)) throw badRequest('This week has not started yet');
       const [s] = await db.select().from(timesheets).where(and(eq(timesheets.membershipId, membership.id), eq(timesheets.periodStart, week))).limit(1);
       if (s?.status === 'submitted' || s?.status === 'approved') throw conflict(`This week is already ${s.status}`);
       await db.insert(timesheets).values({ orgId: org.id, membershipId: membership.id, periodStart: week, status: 'submitted', submittedAt: new Date() })
@@ -270,7 +295,10 @@ export const timeRoutes = (deps: Deps) => {
       const { org, membership } = c.var.member;
       const { memberId, approve, note } = c.req.valid('json');
       await assertCanReview(db, org.id, membership, memberId);
-      const week = await weekStart(db, await orgTz(db, org.id), c.req.valid('json').week);
+      const tz = await orgTz(db, org.id);
+      const week = await weekStart(db, tz, c.req.valid('json').week);
+      // BR-18: an approved week is locked; approving one that is still running would let new timers change it.
+      if (approve && await weekNotOver(db, tz, week)) throw conflict('This week is still running. Approve it after it ends (Sunday night); you can reject it now.');
       const status = approve ? 'approved' as const : 'rejected' as const;
       const done = await db.update(timesheets).set({ status, reviewedBy: membership.id, reviewedAt: new Date(), reviewNote: note ?? null })
         .where(and(eq(timesheets.orgId, org.id), eq(timesheets.membershipId, memberId), eq(timesheets.periodStart, week), eq(timesheets.status, 'submitted'))).returning({ id: timesheets.id });
@@ -299,10 +327,10 @@ export const timeRoutes = (deps: Deps) => {
       const who = scope ? inArray(memberships.id, [...scope]) : sql`${memberships.id} <> ${membership.id}`;
       const [requests, sheets] = await Promise.all([
         db.select({
-          id: timeRequests.id, memberId: memberships.id, memberName: users.fullName, requestedStart: timeRequests.requestedStart, requestedEnd: timeRequests.requestedEnd,
+          id: timeRequests.id, kind: timeRequests.kind, memberId: memberships.id, memberName: users.fullName, requestedStart: timeRequests.requestedStart, requestedEnd: timeRequests.requestedEnd,
           reason: timeRequests.reason, createdAt: timeRequests.createdAt, taskId: tasks.id, number: tasks.number, title: tasks.title, projectKey: projects.key,
         }).from(timeRequests).innerJoin(memberships, eq(memberships.id, timeRequests.membershipId)).innerJoin(users, eq(users.id, memberships.userId))
-          .innerJoin(tasks, eq(tasks.id, timeRequests.taskId)).innerJoin(projects, eq(projects.id, tasks.projectId))
+          .leftJoin(tasks, eq(tasks.id, timeRequests.taskId)).leftJoin(projects, eq(projects.id, tasks.projectId))
           .where(and(eq(timeRequests.orgId, org.id), eq(timeRequests.status, 'pending'), who)).orderBy(timeRequests.createdAt).limit(200),
         db.select({ id: timesheets.id, memberId: memberships.id, memberName: users.fullName, week: timesheets.periodStart, submittedAt: timesheets.submittedAt })
           .from(timesheets).innerJoin(memberships, eq(memberships.id, timesheets.membershipId)).innerJoin(users, eq(users.id, memberships.userId))

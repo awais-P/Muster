@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Pencil, Send, Trash2, X } from 'lucide-react';
+import { Check, Pencil, Plus, Send, Trash2, X } from 'lucide-react';
 import { atLeast, PRIORITIES, PRIORITY_LABEL, TASK_STATUS_LABEL, type Priority } from '@muster/shared/client';
 import { Avatar, Badge, Button, cx, Field, Input, Notice, Select, Spinner } from '../../components/ui';
 import { StageChip, taskKey } from '../../components/work';
+import { BugDialog, BugStatusBadge, RaiseBugDialog, SeverityBadge } from '../../components/bugs';
 import { hm, TimerButton } from '../../components/timer';
 import { api, ApiError, errorMessage, unwrap } from '../../lib/api';
 import { relativeTime } from '../../lib/format';
@@ -29,7 +30,7 @@ export default function TaskPanel({ slug, taskId, onClose }: { slug: string; tas
       <aside className="w-full max-w-[580px] h-full bg-surface-1 border-l border-border-strong shadow-2xl shadow-black/60 overflow-y-auto">
         {q.isPending ? <div className="h-full grid place-items-center"><Spinner /></div>
           : q.isError ? <div className="p-6"><Notice tone="danger">{errorMessage(q.error)}</Notice></div>
-          : <Body key={q.data.task.version} slug={slug} data={q.data} onClose={onClose} />}
+          : <Body key={q.data.task.id} slug={slug} data={q.data} onClose={onClose} />}
       </aside>
     </div>
   );
@@ -50,7 +51,15 @@ function Body({ slug, data, onClose }: { slug: string; data: TaskDetail; onClose
     due: dateInput(task.dueAt as unknown as string | null), hours: task.estimateMinutes ? String(task.estimateMinutes / 60) : '', description: task.description ?? '',
   };
   const [f, setF] = useState(initial);
-  const dirty = JSON.stringify(f) !== JSON.stringify(initial);
+  const [base, setBase] = useState(initial);
+  const dirty = JSON.stringify(f) !== JSON.stringify(base);
+  // A newer version arrived (my save, an assignee change, a teammate): take it unless I am mid-edit.
+  const fresh = JSON.stringify(initial);
+  useEffect(() => {
+    if (fresh === JSON.stringify(base)) return;
+    if (!dirty) setF(initial);
+    setBase(initial);
+  }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
     mutationFn: () => unwrap(api.o[':slug'].tasks[':id'].$patch({
       param: { slug, id: task.id },
@@ -132,6 +141,8 @@ function Body({ slug, data, onClose }: { slug: string; data: TaskDetail; onClose
         </ul>
       </section>
 
+      <Bugs slug={slug} data={data} names={names} />
+
       <section>
         <h3 className="text-[13px] font-semibold text-muted uppercase tracking-wide mb-3">Timeline</h3>
         <Timeline data={data} />
@@ -199,6 +210,42 @@ function StageAssignees({ slug, taskId, stage, isCurrent, assignments, names, ca
         </div>
       )}
     </li>
+  );
+}
+
+/** FR-6.1 / 6.7 — bugs on this task, and "Report bug" for its testers, reviewers and supervisors. */
+function Bugs({ slug, data, names }: { slug: string; data: TaskDetail; names: Map<string, string> }) {
+  const [raising, setRaising] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const { bugs, canRaiseBug, manageable, task } = data;
+  if (!bugs.length && !canRaiseBug) return null;
+  const active = bugs.filter((b) => b.status !== 'verified' && b.status !== 'closed').length;
+  return (
+    <section>
+      <div className="flex items-center gap-2 mb-2">
+        <h3 className="text-[13px] font-semibold text-muted uppercase tracking-wide">Bugs</h3>
+        {bugs.length > 0 && <span className="text-[12px] text-faint">{active} open of {bugs.length}</span>}
+        <span className="flex-1" />
+        {canRaiseBug && <Button size="sm" variant="secondary" onClick={() => setRaising(true)}><Plus className="size-4" />Report bug</Button>}
+      </div>
+      {bugs.length === 0 ? <p className="text-[13px] text-faint">No bugs reported.</p> : (
+        <ul className="rounded-xl border border-border divide-y divide-border">
+          {bugs.map((b) => (
+            <li key={b.id}>
+              <button onClick={() => setOpen(b.id)} className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-[13px] hover:bg-surface-2 cursor-pointer">
+                <span className="font-mono text-[12px] text-muted w-14 shrink-0">BTR-{b.number}</span>
+                <span className={cx('min-w-0 flex-1 truncate', (b.status === 'verified' || b.status === 'closed') && 'text-muted line-through decoration-faint')}>{b.title}</span>
+                <SeverityBadge s={b.severity} />
+                <BugStatusBadge s={b.status} />
+                <span className="hidden sm:inline w-24 truncate text-right text-[12px] text-muted">{b.assignedTo ? names.get(b.assignedTo) ?? '—' : 'Unassigned'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {raising && <RaiseBugDialog slug={slug} taskId={task.id} canAssign={manageable} onClose={() => setRaising(false)} />}
+      {open && <BugDialog slug={slug} bugId={open} onClose={() => setOpen(null)} />}
+    </section>
   );
 }
 

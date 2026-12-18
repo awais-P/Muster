@@ -16,7 +16,8 @@ export const createOrgSchema = z
   .object({
     name: z.string().trim().min(2, 'Enter the organization name').max(120),
     slug: slugSchema,
-    timezone: z.string().min(1).max(64).default('Asia/Karachi'),
+    timezone: z.string().min(1).max(64).default('Asia/Karachi')
+      .refine((tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } }, 'Unknown time zone'),
     workDays: z.array(z.number().int().min(1).max(7)).min(1).max(7).default([1, 2, 3, 4, 5]),
     workStart: timeSchema.default('09:00'),
     workEnd: timeSchema.default('18:00'),

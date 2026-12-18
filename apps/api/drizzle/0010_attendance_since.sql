@@ -1,0 +1,1 @@
+ALTER TABLE "organizations" ADD COLUMN "attendance_since" date DEFAULT CURRENT_DATE NOT NULL;

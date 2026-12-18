@@ -66,7 +66,7 @@ export const projectRoutes = (deps: Deps) =>
         const project = await deps.db.transaction(async (tx) => {
           await ensurePipelines(tx, org.id);
           const [pipeline] = await tx.select({ id: pipelines.id }).from(pipelines)
-            .where(and(eq(pipelines.orgId, org.id), input.pipelineId ? eq(pipelines.id, input.pipelineId) : eq(pipelines.isDefault, true))).limit(1);
+            .where(and(eq(pipelines.orgId, org.id), eq(pipelines.isArchived, false), input.pipelineId ? eq(pipelines.id, input.pipelineId) : eq(pipelines.isDefault, true))).limit(1);
           if (!pipeline) throw badRequest('Choose a pipeline', { pipelineId: 'Not found' });
           if (input.teamId) {
             const [team] = await tx.select({ leadId: teams.leadId }).from(teams).where(and(eq(teams.id, input.teamId), eq(teams.orgId, org.id))).limit(1);
@@ -105,12 +105,25 @@ export const projectRoutes = (deps: Deps) =>
       const p = await loadProject(deps.db, org.id, c.req.param('key'));
       await assertCanManage(deps.db, membership, p);
       const input = c.req.valid('json');
+      if (input.teamId !== undefined && input.teamId !== p.teamId) {
+        if (input.teamId) {
+          const [team] = await deps.db.select({ leadId: teams.leadId }).from(teams).where(and(eq(teams.id, input.teamId), eq(teams.orgId, org.id))).limit(1);
+          if (!team) throw badRequest('Team not found', { teamId: 'Not found' });
+          if (membership.role === 'supervisor' && team.leadId !== membership.id) throw forbidden('Supervisors can move projects only to teams they lead');
+        } else if (membership.role === 'supervisor') {
+          throw forbidden('Only Admins can take a project out of its team');
+        }
+      }
       const [updated] = await deps.db.update(projects).set({
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.description !== undefined ? { description: input.description || null } : {}),
         ...(input.teamId !== undefined ? { teamId: input.teamId } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.stuckAfterDays !== undefined ? { stuckAfterDays: input.stuckAfterDays } : {}),
       }).where(eq(projects.id, p.id)).returning();
+      if (input.teamId !== undefined && input.teamId !== p.teamId) {
+        await audit(deps.db, { orgId: org.id, actorId: membership.id, action: 'project.team_changed', entityType: 'project', entityId: p.id, changes: { from: p.teamId, to: input.teamId } });
+      }
       return c.json({ project: updated! });
     })
 

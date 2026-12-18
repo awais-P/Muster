@@ -17,10 +17,14 @@ export async function scopeOf(db: DB | Tx, orgId: string, me: { id: string; role
       UNION
       SELECT m.id FROM memberships m JOIN below b ON m.reports_to_id = b.id
     )
-    SELECT id FROM below
-    UNION
-    SELECT tm.membership_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id
-    WHERE t.org_id = ${orgId} AND t.lead_id = ${me.id}`);
+    , s AS (
+      SELECT id FROM below
+      UNION
+      SELECT tm.membership_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id
+      WHERE t.org_id = ${orgId} AND t.lead_id = ${me.id}
+    )
+    -- Owners and Admins are never managed by a Supervisor, whatever team or reporting line they sit in.
+    SELECT s.id FROM s JOIN memberships m ON m.id = s.id WHERE m.role NOT IN ('owner', 'admin')`);
   const ids = new Set(rowsOf<{ id: string }>(res).map((r) => r.id));
   ids.delete(me.id);
   return ids;

@@ -43,6 +43,48 @@
       "when": 1796428750512,
       "tag": "0005_time_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797627650911,
+      "tag": "0006_bug_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797628236289,
+      "tag": "0007_dashboard",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797628539414,
+      "tag": "0008_backfill_stage_entered_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797628839789,
+      "tag": "0009_rooms_presence_attendance",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797630056191,
+      "tag": "0010_attendance_since",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797630127395,
+      "tag": "0011_attendance_since_local",
+      "breakpoints": true
     }
   ]
 }

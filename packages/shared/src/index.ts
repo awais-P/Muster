@@ -7,3 +7,6 @@ export * from './work';
 export * from './work-constants';
 export * from './errors';
 export * from './time';
+export * from './bugs';
+export * from './rooms';
+export * from './attendance';

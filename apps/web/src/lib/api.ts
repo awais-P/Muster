@@ -6,6 +6,7 @@ import type { ApiErrorBody } from '@muster/shared/client';
 let accessToken: string | null = null;
 export const setAccessToken = (t: string | null) => { accessToken = t; };
 export const hasAccessToken = () => accessToken !== null;
+export const getAccessToken = () => accessToken;
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly fields: Record<string, string> = {}) {

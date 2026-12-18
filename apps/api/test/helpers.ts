@@ -3,6 +3,7 @@ import { createLimits, type Deps } from '../src/context';
 import { openDatabase } from '../src/db/client';
 import { loadConfig } from '../src/env';
 import { memoryMailer } from '../src/lib/mailer';
+import { Hub } from '../src/realtime/hub';
 
 export async function setup() {
   const database = openDatabase('memory://');
@@ -13,6 +14,7 @@ export async function setup() {
     mailer: memoryMailer({ log: false }),
     revokedSessions: new Set(),
     limits: createLimits(),
+    hub: new Hub(),
   };
   const app = createApp(deps);
 

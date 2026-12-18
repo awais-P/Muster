@@ -22,3 +22,45 @@ export function suggestProjectKey(name: string): string {
   const key = words.length > 1 ? words.map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 4);
   return /^[A-Z]/.test(key) ? key.slice(0, 10) : `P${key}`.slice(0, 10);
 }
+
+// ── Module 6: bug reports ──
+export const BUG_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+export type BugSeverity = (typeof BUG_SEVERITIES)[number];
+export const BUG_STATUSES = ['open', 'in_progress', 'fixed', 'verified', 'reopened', 'closed'] as const;
+export type BugStatus = (typeof BUG_STATUSES)[number];
+export const BUG_STATUS_LABEL: Record<BugStatus, string> = { open: 'Open', in_progress: 'In progress', fixed: 'Fixed', verified: 'Verified', reopened: 'Reopened', closed: 'Closed' };
+export const BUG_CLOSE_REASONS = ['fixed', 'cannot_reproduce', 'wont_fix', 'duplicate'] as const;
+export type BugCloseReason = (typeof BUG_CLOSE_REASONS)[number];
+export const BUG_CLOSE_REASON_LABEL: Record<BugCloseReason, string> = { fixed: 'Fixed', cannot_reproduce: 'Cannot reproduce', wont_fix: 'Won’t fix', duplicate: 'Duplicate' };
+export const BUG_ATTRIBUTIONS = ['pending', 'confirmed', 'disputed', 'none'] as const;
+export const bugKey = (n: number) => `BTR-${n}`;
+
+// ── Module 8: rooms ──
+export const ROOM_KINDS = ['team', 'project', 'meeting', 'social'] as const;
+export type RoomKind = (typeof ROOM_KINDS)[number];
+export const ROOM_KIND_LABEL: Record<RoomKind, string> = { team: 'Team', project: 'Project', meeting: 'Meeting', social: 'Social' };
+export const ROOM_ACCESS = ['open', 'restricted', 'private'] as const;
+export type RoomAccess = (typeof ROOM_ACCESS)[number];
+export const ROOM_ACCESS_LABEL: Record<RoomAccess, string> = { open: 'Open', restricted: 'Restricted', private: 'Private' };
+export const LEAVE_REASON_LABEL = { left: 'Left', disconnected: 'Disconnected', removed: 'Removed', room_locked: 'Room locked', day_end: 'Day end' } as const;
+/** FR-8.4: a knock expires after 2 minutes. */
+export const KNOCK_TTL_MS = 2 * 60_000;
+
+// ── Module 9: presence ──
+/** FR-9.1 precedence: In meeting > Working > In room > Available > Away > Offline. "dnd" is the manual Do-not-disturb. */
+export const PRESENCE_STATES = ['in_meeting', 'working', 'in_room', 'available', 'dnd', 'away', 'offline'] as const;
+export type PresenceState = (typeof PRESENCE_STATES)[number];
+export const PRESENCE_LABEL: Record<PresenceState, string> = {
+  in_meeting: 'In a meeting', working: 'Working', in_room: 'In a room', available: 'Available', dnd: 'Do not disturb', away: 'Away', offline: 'Offline',
+};
+/** FR-9.1: away after 10 minutes without activity or with the app in the background. */
+export const AWAY_AFTER_MS = 10 * 60_000;
+
+// ── Module 10: attendance ──
+export const DAY_STATUSES = ['present', 'late', 'absent', 'holiday', 'off', 'pending', 'future', 'not_joined'] as const;
+export type DayStatus = (typeof DAY_STATUSES)[number];
+export const DAY_STATUS_LABEL: Record<DayStatus, string> = {
+  present: 'Present', late: 'Late', absent: 'Absent', holiday: 'Holiday', off: 'Day off', pending: 'Not in yet', future: '—', not_joined: '—',
+};
+/** FR-10.3: an open workday is closed this many hours after work_end. */
+export const DAY_END_AFTER_HOURS = 4;

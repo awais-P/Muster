@@ -5,6 +5,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { PRIORITIES, PRIORITY_LABEL, type Priority } from '@muster/shared/client';
 import { Dialog } from '../../components/overlays';
 import { Button, cx, EmptyState, Field, Input, Notice, Select, Spinner } from '../../components/ui';
+import { BugCount } from '../../components/bugs';
 import { AvatarStack, DueDate, PriorityBadge, taskKey } from '../../components/work';
 import { api, errorMessage, fieldErrors, unwrap } from '../../lib/api';
 import { membersQuery, projectQuery, projectTasksQuery, type AssignmentRow, type Stage, type TaskFilters, type TaskRow } from '../../lib/queries';
@@ -13,9 +14,14 @@ import { useShell } from './AppShell';
 
 const TaskPanel = lazy(() => import('./TaskPanel'));
 
+/** Keyed by project so search and filters (stage ids) never carry over to another project. */
 export default function ProjectPage() {
-  const { org } = useShell();
   const { key = '' } = useParams();
+  return <ProjectView key={key} projectKey={key} />;
+}
+
+function ProjectView({ projectKey: key }: { projectKey: string }) {
+  const { org } = useShell();
   const [params, setParams] = useSearchParams();
   const project = useQuery(projectQuery(org.slug, key));
   const members = useQuery(membersQuery(org.slug));
@@ -159,7 +165,7 @@ function ListView({ projectKey, stages, sections, tasks, assignments, names, onO
                 return (
                   <tr key={t.id} onClick={() => onOpen(t.id)} className="border-t border-border hover:bg-surface-2 cursor-pointer">
                     <td className="px-4 py-2.5 font-mono text-[12px] text-muted whitespace-nowrap">{taskKey(projectKey, t.number)}</td>
-                    <td className="px-3 py-2.5 font-medium max-w-[320px] truncate">{t.title}</td>
+                    <td className="px-3 py-2.5 font-medium max-w-[320px]"><span className="flex items-center gap-2"><button type="button" className="truncate text-left cursor-pointer hover:underline focus-visible:underline outline-none" onClick={(e) => { e.stopPropagation(); onOpen(t.id); }}>{t.title}</button><BugCount n={t.openBugs} /></span></td>
                     <td className="px-3 py-2.5 text-muted">{t.externalRef ?? '—'}</td>
                     {workStages.map((s) => {
                       const people = idx.get(`${t.id}:${s.id}`) ?? [];
@@ -218,7 +224,7 @@ function BoardView({ projectKey, stages, tasks, assignments, names, onOpen }: Vi
                   <button onClick={() => onOpen(t.id)} className="w-full text-left rounded-lg bg-surface-2 border border-border hover:border-accent/50 p-3 cursor-pointer">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[11.5px] text-muted">{taskKey(projectKey, t.number)}</span>
-                      <PriorityBadge p={t.priority} compact />
+                      <span className="flex items-center gap-1"><BugCount n={t.openBugs} /><PriorityBadge p={t.priority} compact /></span>
                     </div>
                     <p className="font-medium text-[13px] mt-1.5 line-clamp-2">{t.title}</p>
                     <div className="flex items-center justify-between mt-2.5 text-[12px]">

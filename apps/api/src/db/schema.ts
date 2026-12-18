@@ -32,6 +32,10 @@ export const organizations = pgTable('organizations', {
   disconnectAutopause: boolean().notNull().default(false),
   maxTimerHours: smallint().notNull().default(10),
   allowManualTime: boolean().notNull().default(true),
+  /** First day attendance is counted (FR-10.2): earlier days are never absences. */
+  attendanceSince: date({ mode: 'string' }).notNull().default(sql`CURRENT_DATE`),
+  /** Next BTR number; taken atomically with UPDATE … RETURNING (FR-6.1). */
+  nextBugNumber: integer().notNull().default(1),
   settings: jsonb().$type<OrgSettings>().notNull().default({}),
   createdAt: createdAt(),
   updatedAt: createdAt(),
@@ -205,6 +209,8 @@ export const projects = pgTable('projects', {
   status: projectStatus().notNull().default('active'),
   /** Next task number (ERP-1, ERP-2 …); bumped atomically with UPDATE … RETURNING. */
   nextNumber: integer().notNull().default(1),
+  /** FR-7.3: a task is "stuck" after this many working days in one stage. */
+  stuckAfterDays: smallint().notNull().default(3),
   createdBy: uuid().references(() => memberships.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex('projects_org_key_uq').on(t.orgId, t.key)]);
@@ -228,6 +234,8 @@ export const tasks = pgTable('tasks', {
   priority: taskPriority().notNull().default('medium'),
   status: taskStatus().notNull().default('open'),
   currentStageId: uuid().notNull().references(() => pipelineStages.id),
+  /** When the task entered its current stage; set by the engine on every stage change. */
+  stageEnteredAt: ts().notNull().defaultNow(),
   dueAt: ts(),
   estimateMinutes: integer(),
   trackedSeconds: bigint({ mode: 'number' }).notNull().default(0),
@@ -365,3 +373,155 @@ export const timesheets = pgTable('timesheets', {
   index('timesheets_org_status_idx').on(t.orgId, t.status),
   check('timesheets_no_self_review', sql`${t.reviewedBy} IS NULL OR ${t.reviewedBy} <> ${t.membershipId}`),
 ]);
+
+// ── Module 6: bug reports (BTR) ──
+export const bugSeverity = pgEnum('bug_severity', ['low', 'medium', 'high', 'critical']);
+export const bugStatus = pgEnum('bug_status', ['open', 'in_progress', 'fixed', 'verified', 'reopened', 'closed']);
+export const bugCloseReason = pgEnum('bug_close_reason', ['fixed', 'cannot_reproduce', 'wont_fix', 'duplicate']);
+export const bugAttribution = pgEnum('bug_attribution', ['pending', 'confirmed', 'disputed', 'none']);
+
+/** A bug raised against a task, usually during QA. Open = open | in_progress | fixed | reopened (verified and closed are resolved). */
+export const bugReports = pgTable('bug_reports', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  taskId: uuid().notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  number: integer().notNull(),
+  title: varchar({ length: 200 }).notNull(),
+  description: text(),
+  steps: text(),
+  severity: bugSeverity().notNull().default('medium'),
+  status: bugStatus().notNull().default('open'),
+  closeReason: bugCloseReason(),
+  duplicateOfId: uuid().references((): AnyPgColumn => bugReports.id, { onDelete: 'set null' }),
+  foundInStageId: uuid().references(() => pipelineStages.id, { onDelete: 'set null' }),
+  raisedBy: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  assignedTo: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  responsibleId: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  attribution: bugAttribution().notNull().default('pending'),
+  /** The responsible member's side when they dispute the attribution. */
+  attributionNote: text(),
+  reopenCount: smallint().notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: createdAt(),
+  resolvedAt: ts(),
+  verifiedAt: ts(),
+  closedAt: ts(),
+}, (t) => [
+  uniqueIndex('bug_reports_org_number_uq').on(t.orgId, t.number),
+  index('bug_reports_task_status_idx').on(t.taskId, t.status),
+  index('bug_reports_org_status_idx').on(t.orgId, t.status),
+  index('bug_reports_assigned_idx').on(t.assignedTo, t.status),
+  check('bug_reports_close_reason', sql`(${t.status} = 'closed') = (${t.closeReason} IS NOT NULL)`),
+  check('bug_reports_duplicate', sql`${t.closeReason} IS DISTINCT FROM 'duplicate' OR ${t.duplicateOfId} IS NOT NULL`),
+]);
+
+// ── Module 8: rooms ──
+export const roomKind = pgEnum('room_kind', ['team', 'project', 'meeting', 'social']);
+export const roomAccess = pgEnum('room_access', ['open', 'restricted', 'private']);
+export const roomRole = pgEnum('room_role', ['host', 'member']);
+export const leaveReason = pgEnum('leave_reason', ['left', 'disconnected', 'removed', 'room_locked', 'day_end']);
+
+/** A space on the rooms dashboard ("ERP Team", "Daily Stand-up", "Lounge"). Archived rooms are read-only (FR-8.9). */
+export const rooms = pgTable('rooms', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  teamId: uuid().references(() => teams.id, { onDelete: 'set null' }),
+  name: varchar({ length: 80 }).notNull(),
+  description: text(),
+  kind: roomKind().notNull().default('team'),
+  access: roomAccess().notNull().default('open'),
+  /** Restricted rooms: lowest role that may join without being listed. */
+  minRole: memberRole(),
+  isLocked: boolean().notNull().default(false),
+  maxParticipants: smallint(),
+  isArchived: boolean().notNull().default(false),
+  createdBy: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('rooms_org_name_uq').on(t.orgId, sql`lower(${t.name})`), index('rooms_org_idx').on(t.orgId, t.isArchived)]);
+
+/** Allow-list and hosts of a room. */
+export const roomMembers = pgTable('room_members', {
+  roomId: uuid().notNull().references(() => rooms.id, { onDelete: 'cascade' }),
+  membershipId: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
+  role: roomRole().notNull().default('member'),
+  addedBy: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  addedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.roomId, t.membershipId] }), index('room_members_member_idx').on(t.membershipId)]);
+
+/** Roll-call log (FR-10.4): one row per visit; a rejoin is a new row. One open visit per person (DB rule). */
+export const roomAttendance = pgTable('room_attendance', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  roomId: uuid().notNull().references(() => rooms.id, { onDelete: 'cascade' }),
+  membershipId: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
+  joinedAt: ts().notNull().defaultNow(),
+  leftAt: ts(),
+  leaveReason: leaveReason(),
+  durationSeconds: integer().generatedAlwaysAs(sql`(extract(epoch from (left_at - joined_at)))::integer`),
+  client: varchar({ length: 20 }),
+}, (t) => [
+  uniqueIndex('room_attendance_one_open_uq').on(t.membershipId).where(sql`${t.leftAt} IS NULL`),
+  index('room_attendance_room_idx').on(t.roomId, t.joinedAt),
+  index('room_attendance_member_idx').on(t.membershipId, t.joinedAt),
+  check('room_attendance_order', sql`${t.leftAt} IS NULL OR ${t.leftAt} >= ${t.joinedAt}`),
+]);
+
+/** Room chat with threads (parentId) and pinned announcements (FR-8.8). */
+export const roomMessages = pgTable('room_messages', {
+  id: id(),
+  roomId: uuid().notNull().references(() => rooms.id, { onDelete: 'cascade' }),
+  authorId: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  parentId: uuid().references((): AnyPgColumn => roomMessages.id, { onDelete: 'cascade' }),
+  body: text().notNull(),
+  isAnnouncement: boolean().notNull().default(false),
+  createdAt: createdAt(),
+  editedAt: ts(),
+  deletedAt: ts(),
+}, (t) => [
+  index('room_messages_room_idx').on(t.roomId, t.createdAt),
+  index('room_messages_parent_idx').on(t.parentId),
+  check('room_messages_body_len', sql`char_length(${t.body}) BETWEEN 1 AND 4000`),
+]);
+
+// ── Module 10: workday roll call ──
+export const clockOutReason = pgEnum('clock_out_reason', ['manual', 'auto_day_end', 'supervisor']);
+
+/** One workday per person per date (organization time zone); one open workday at a time (DB rules). */
+export const workSessions = pgTable('work_sessions', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  membershipId: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
+  workDate: date({ mode: 'string' }).notNull(),
+  clockInAt: ts().notNull().defaultNow(),
+  clockOutAt: ts(),
+  clockOutReason: clockOutReason(),
+  lateMinutes: smallint().notNull().default(0),
+  earlyLeaveMinutes: smallint().notNull().default(0),
+  /** Set when the day-end job closed the workday (FR-10.3). */
+  needsReview: boolean().notNull().default(false),
+}, (t) => [
+  uniqueIndex('work_sessions_one_open_uq').on(t.membershipId).where(sql`${t.clockOutAt} IS NULL`),
+  uniqueIndex('work_sessions_member_date_uq').on(t.membershipId, t.workDate),
+  index('work_sessions_org_date_idx').on(t.orgId, t.workDate),
+  check('work_sessions_order', sql`${t.clockOutAt} IS NULL OR ${t.clockOutAt} >= ${t.clockInAt}`),
+]);
+
+/** Breaks pause attendance time. */
+export const workBreaks = pgTable('work_breaks', {
+  id: id(),
+  workSessionId: uuid().notNull().references(() => workSessions.id, { onDelete: 'cascade' }),
+  startedAt: ts().notNull().defaultNow(),
+  endedAt: ts(),
+  reason: varchar({ length: 80 }),
+}, (t) => [
+  uniqueIndex('work_breaks_one_open_uq').on(t.workSessionId).where(sql`${t.endedAt} IS NULL`),
+  check('work_breaks_order', sql`${t.endedAt} IS NULL OR ${t.endedAt} >= ${t.startedAt}`),
+]);
+
+/** Organization holidays: never counted as absences (FR-10.9). */
+export const holidays = pgTable('holidays', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  holidayDate: date({ mode: 'string' }).notNull(),
+  name: varchar({ length: 80 }).notNull(),
+}, (t) => [uniqueIndex('holidays_org_date_uq').on(t.orgId, t.holidayDate)]);

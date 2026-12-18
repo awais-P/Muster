@@ -18,7 +18,7 @@ export const accountRoutes = (deps: Deps) =>
       const [[user], orgs] = await Promise.all([
         deps.db.select().from(users).where(eq(users.id, userId)).limit(1),
         deps.db
-          .select({ id: organizations.id, name: organizations.name, slug: organizations.slug, role: memberships.role })
+          .select({ id: organizations.id, name: organizations.name, slug: organizations.slug, role: memberships.role, membershipId: memberships.id })
           .from(memberships)
           .innerJoin(organizations, eq(organizations.id, memberships.orgId))
           .where(and(eq(memberships.userId, userId), eq(memberships.status, 'active')))

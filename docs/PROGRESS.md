@@ -6,22 +6,22 @@ Rules and decisions: [IMPORTANT_NOTES.md](IMPORTANT_NOTES.md).
 
 Status legend: ✅ done · 🟡 in progress · ⬜ not started · ⏸ deferred (reason given)
 
-_Last updated: 2026-12-06_
+_Last updated: 2026-12-19_
 
 ---
 
 ## Current focus
 
-Modules 1–5 are built and tested. **Next: Module 6 — bug reports (switches on the open-bug gate and the Bug Fix stage).**
+Modules 1–10 are built and tested (Module 7 now live over sockets). A cross-module bug audit was done on 2026-12-19 (see "Audit 2026-12-19"). **Next: basic notifications (Module 12), then the pilot checklist.**
 
 ## Phases
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Foundation | Monorepo, DB + migrations, auth, organizations, invitations | ✅ (deploy to Oracle VM pending, done at pilot time) |
-| 1. Tasks and Time | Modules 2, 3, 4, 5, 6, 7 (v1), 12 (basic) | 🟡 Modules 2–5 done |
+| 1. Tasks and Time | Modules 2, 3, 4, 5, 6, 7 (v1), 12 (basic) | 🟡 Modules 2–7 (v1) done; 12 (basic) left |
 | Pilot 1 | Own team, one project | ⬜ |
-| 2. Presence | Modules 8, 9, 10, 12 | ⬜ |
+| 2. Presence | Modules 8, 9, 10, 12 | 🟡 Modules 8–10 done (built ahead of the pilot); 12 left |
 | 3. Meetings | Module 11 (LiveKit) | ⬜ |
 | 4. Insights and Import | Modules 7 (full), 13, 14 (part) | ⬜ |
 | 5. Launch | Security review, billing, landing page | ⬜ |
@@ -34,13 +34,13 @@ Modules 1–5 are built and tested. **Next: Module 6 — bug reports (switches o
 | 1 | Organization, Authentication and Onboarding | ✅ (Google sign-in ⏸) |
 | 2 | Roles, Teams and Hierarchy | ✅ (role-change notifications wait for Module 12) |
 | 3 | Projects and Task Management | ✅ core (attachments, bulk actions, Ctrl+K deferred) |
-| 4 | Workflow Pipeline Engine | ✅ (open-bug gate switches on with Module 6) |
-| 5 | Time Tracking | ✅ (disconnect pause → Module 9, day-end stop → Module 10) |
-| 6 | Bug Reports (BTR) | ⬜ |
-| 7 | Supervisor Dashboard and Live Board | ⬜ |
-| 8 | Rooms and Access Control | ⬜ |
-| 9 | Presence and Status | ⬜ |
-| 10 | Roll Call and Attendance | ⬜ |
+| 4 | Workflow Pipeline Engine | ✅ |
+| 5 | Time Tracking | ✅ (disconnect pause and day-end stop now wired) |
+| 6 | Bug Reports (BTR) | ✅ (attachments wait for object storage; fixer notifications for Module 12) |
+| 7 | Supervisor Dashboard and Live Board | ✅ v1 + presence, clock-in, late alerts, socket push (date-range metrics in Phase 4) |
+| 8 | Rooms and Access Control | ✅ (voice/video in rooms waits for Module 11) |
+| 9 | Presence and Status | ✅ ("In a meeting" waits for Module 11; presence state is in memory — Redis when we run more than one API process) |
+| 10 | Roll Call and Attendance | ✅ (leave/time-off requests not in scope v1) |
 | 11 | Meetings | ⬜ |
 | 12 | Notifications and Activity | ⬜ |
 | 13 | Performance Insights and Reports | ⬜ |
@@ -121,6 +121,136 @@ Who manages a project: Owner/Admin always; a Supervisor when the project has no 
 
 ---
 
+## Audit 2026-12-19 (all 10 modules)
+
+Four independent reviews (Modules 1–2, 3–6, 7–10, web app) plus browser checks. **46 bugs found, all fixed**; regression tests in `apps/api/test/audit.test.ts` (10 tests). Full suite: 11 files, 103 tests.
+
+| # | Area | Bug | Fix |
+|---|---|---|---|
+| 1 | All | Malformed ids in URLs (tasks, bugs, time requests) returned 500 | Global handler: Postgres 22P02 → 404, 23505 → 409 |
+| 2 | M1 | Removed/demoted inviter's invite links kept working (an ex-Admin could rejoin as Admin) | Accept re-checks the inviter: active, may grant that role, still leads the team |
+| 3 | M1 | Parallel logins bypassed the 5-try lockout | Attempt counted before the password check |
+| 4 | M1 | Refresh-token rotation not atomic (two tabs → random sign-out; replay undetected) | Compare-and-swap on the token hash |
+| 5 | M1 | Revoked tokens worked again after an API restart; revoked set grew forever | Loaded from DB at start and every 5 min (last 16 min only) |
+| 6 | M1 | Removed members could never be re-invited | Invite ignores `left`; accept reactivates the old row with the new role |
+| 7 | M1 | Double-submitted sign-up / invite → 500 | Unique violations → 409 |
+| 8 | M2 | A team lead could add the Owner/Admins to their team and so review their time | Leads add Members only; scope never includes Owners/Admins |
+| 9 | M2 | Suspend/remove left people clocked in, in rooms and connected live | Workday closed, visits ended, sockets cut (also on role change) |
+| 10 | M2 | Supervisor with only suspended reports could be demoted | Suspended reports count |
+| 11 | M2 | Two crossing reporting-line edits could form a loop | Changes serialized per org (row lock) |
+| 12 | M5 | Any org Owner could read another org's timesheet by member id | Member must belong to the org; org filter on the query |
+| 13 | M5 | A running (or future) week could be approved, then timers changed the locked week | Approve only after the week ends; no submitting future weeks |
+| 14 | M4 | After the required passes, other assignees' rows stayed "pending" forever (duplicates in My Tasks, wrong counts) | Rest of the round closed as skipped |
+| 15 | M3 | Project team change unchecked (other org's team, 500, supervisor moving to foreign team) | Same checks as create; audited |
+| 16 | M4 | Skipping Final Approval completed a task with open bugs | Gate applies to skip |
+| 17 | M4 | Reopening into a gated stage bypassed the open-bug gate | Refused while bugs are open |
+| 18 | M4 | Removing a used pipeline stage deleted its work history and tracked time | Refused once the stage has assignments |
+| 19 | M4 | Assignee edits raced with passes (a passed row could be deleted) | Task row locked |
+| 20 | M4 | Archived pipelines could be used for new projects or made default | Refused |
+| 21 | M6 | A fixed bug could be reopened on a done task | Reopen the task first |
+| 22 | M9 | Everyone showed "Away" 10 minutes after opening the app, however active | Server trusts the app's active flag (app applies the idle rule) |
+| 23 | M9 | Live sockets kept receiving events after sign-out/suspension or losing room access | Revoked sessions swept every 30 s; room watchers re-checked on access changes |
+| 24 | M10 | Room roll call showed colleagues' attendance to plain members (BR-17); supervisors saw people outside scope | Supervisors (their scope) and Admins only |
+| 25 | M10 | Approving a fix for a still-open day closed it while the timer kept running | Fixes refused while that day is open |
+| 26 | M10 | A pending fix for one day blocked the days either side | Matched on the org-local date |
+| 27 | M10 | Timers could run during a break or after clock-out | Refused (`ON_BREAK`, `CLOCKED_OUT`); no clock-in at all is still allowed |
+| 28 | M10 | Day-end stopped timers when the job ran, not at the cut-off | Stopped at the cut-off |
+| 29 | M10 | Days before the org started using Muster counted as absences | `organizations.attendance_since` |
+| 30 | M7 | No alert for people not clocked in after the late threshold | `notClockedIn` in overview, shown in "Late today" |
+| 31 | M8 | Room capacity could be exceeded by simultaneous joins | Room row locked when it has a limit |
+| 32 | M8 | Archived rooms could still be renamed, re-listed, pinned, messages deleted | Read-only (409) |
+| 33 | M9 | Expired knocks/admissions never pruned from memory | Pruned every 30 s |
+| 34 | Org | An invalid time zone broke every attendance/dashboard route | Validated as an IANA zone |
+| 35 | Web | Endless token-refresh + socket reconnect loop on "Organization not found" / after removal | No connect without an org; one retry per failure streak |
+| 36 | Web | Attendance fixes, roll-call window and Time entries used the browser's time zone, not the org's | `lib/tz.ts` `zonedInstant`; overnight shifts supported |
+| 37 | Web | Task panel threw away unsaved edits when the task changed | Keyed by task id; refresh only when not mid-edit |
+| 38 | Web | Mobile menu stayed open after picking a page | Closes on navigation |
+| 39 | Web | Project filters/search carried over to another project | Page keyed by project |
+| 40 | Web | Task and bug rows could not be opened from the keyboard | Title is a real button |
+| 41 | Web | Room chat opened at the oldest messages | Scrolls to the newest; follows only when at the bottom |
+| 42 | Web | Enter could send a chat message twice (and during IME input) | Guarded |
+| 43 | Web | Reject/send-back dialog kept the previous reason | Reset on open |
+| 44 | Web | Dialogs closed (losing input) when a text selection was dragged outside; focus lost on close | Close only on a real backdrop click; focus restored; labelled |
+| 45 | Web | Expired knocks stayed in the host's list ("Let in" failed) | Refetch while knocks exist |
+| 46 | Web | CSV exports open to formula injection (`=HYPERLINK…` names) | Cells starting with `= + - @` are neutralised |
+
+Not done (follow-up): several mutations still invalidate the whole org cache (`TaskPanel` refresh, `ProjectPage`, `MembersPage`, `useTimer`) — correct but refetches more than needed.
+
+## Module 8 detail — Rooms
+
+| Req | What | Status | Where |
+|---|---|---|---|
+| FR-8.1 | Create rooms: name, description, kind (team/project/meeting/social), team, capacity | ✅ | `POST /o/:slug/rooms` · `RoomsPage` `RoomDialog` |
+| FR-8.2 | Access: open, restricted (visible, only the list enters), private (only the list sees it); hosts | ✅ | `rooms/access.ts` (`roomCtx`, `canSee`, `canEnter`) · `PUT /rooms/:id/members` · `ListDialog` |
+| FR-8.3 | One room at a time; joining another leaves the first | ✅ | `POST /rooms/:id/join` (row lock on the membership, partial unique index on open visits) |
+| FR-8.4 | Lock, knock (expires in 2 min), admit or decline, remove someone | ✅ | `/lock`, `/knock`, `/knocks/:memberId`, `/remove` · knocks panel on `RoomPage` |
+| FR-8.5 | Room chat with threads, pinned announcements, delete own (hosts: any) | ✅ | `/rooms/:id/messages` (50 per page) · `RoomPage` chat + thread |
+| FR-8.6 | Roll call for a window: present, late, absent, guests; CSV (Supervisors for their scope, Admins) | ✅ | `GET /rooms/:id/roll-call` · `RollCall` card |
+| FR-8.7 | Archive (closes visits), archived list | ✅ | `POST /rooms/:id/archive` · Archived toggle |
+| — | Voice/video in rooms | ⏸ | Module 11 (LiveKit) |
+
+**Tests:** `apps/api/test/rooms.test.ts` — 7 tests.
+
+## Module 9 detail — Presence
+
+| Req | What | Status | Where |
+|---|---|---|---|
+| FR-9.1 | States: working (timer), in a room, available, away (10 min idle), do not disturb, offline | ✅ | `presence/service.ts` `presenceOf` (devices in memory + DB facts) |
+| FR-9.2 | Live updates over WebSocket | ✅ | Socket.io in the API process (`realtime/socket.ts`, `hub.ts`); web `lib/realtime.ts` (lazy chunk) |
+| FR-9.3 | Status message with expiry; DND with duration | ✅ | `PUT /presence/status` · `StatusMenu` in the sidebar |
+| FR-9.4 | Disconnect: after 60 s grace, leave the room; pause the timer if the org enables it | ✅ | `sweepDisconnected` (every 30 s) |
+| FR-9.6 | Presence shown on the members list, dashboard, rooms | ✅ | `PresenceAvatar`, `PresenceLabel` |
+| — | "In a meeting" | ⏸ | Module 11 |
+
+## Module 10 detail — Roll call and attendance
+
+| Req | What | Status | Where |
+|---|---|---|---|
+| FR-10.1 | Clock in / out; breaks (pause the timer) | ✅ | `POST /attendance/clock-in`, `/clock-out`, `/breaks/start`, `/breaks/end` · `ClockWidget` |
+| FR-10.2 | Late = minutes after start minus grace; early leave; holidays and days off never absent | ✅ | `attendance/service.ts` (`lateMinutesFor`, `attendanceReport`); `organizations.attendance_since` stops days before Muster counting as absences |
+| FR-10.4 | Day end: unclosed days clocked out 4 h after work end, flagged for review; timer and room closed | ✅ | `runDayEnd` in the job loop |
+| FR-10.7 | Corrections: request a fix for a day (14 days back), Supervisor approves in Time → Approvals | ✅ | `POST /attendance/corrections` (time_requests kind `clock_in`/`clock_out`) |
+| FR-10.8 | Reports: me, a member, a team; any range up to 92 days; CSV | ✅ | `GET /attendance/report` · `AttendancePage` |
+| FR-10.9 | Holiday calendar (Admins) | ✅ | `/attendance/holidays` · Holidays card |
+| — | Dashboard: clock-in time, late badge, "Late today" alert, member week strip | ✅ | `dashboard/routes.ts` · `DashboardPage`, `MemberDashboardPage` |
+
+**Tests:** `apps/api/test/attendance.test.ts` — 5 tests; audit regressions in `audit.test.ts` (103 total).
+
+## Module 7 detail (v1)
+
+| FR | Requirement | Status | Where (API / UI) |
+|---|---|---|---|
+| FR-7.1 | Live board: current task and stage, running timer, today's time, presence, clock-in | ✅ (socket push; 15 s polling kept as a safety net) | `GET /o/:slug/dashboard/board` · `DashboardPage` |
+| FR-7.2 | Member page: open work by stage, week, bugs, send-backs, attendance this week | ✅ | `GET /dashboard/members/:id` · `MemberDashboardPage` (`/dashboard/m/:id`) |
+| FR-7.3 | Tasks per stage per project; stuck and overdue tasks | ✅ | `GET /dashboard/overview`; `tasks.stage_entered_at`, `projects.stuck_after_days` (default 3 working days) |
+| FR-7.4 | Search, team filter, sort every column (remembered) | ✅ · ⏸ date-range metrics (Phase 4) | client-side; sort saved in `localStorage` |
+| FR-7.5 | Alerts: long timers, overdue, stuck, late today | ✅ | overview `stuck`, `overdue`, `timers`, `late` · alert cards link to the record |
+| FR-7.6 | Supervisors / Admins / Owner only; members get 404, attempt logged | ✅ | `supervisorsOnly` middleware → `activity_log` `dashboard.denied` |
+| FR-7.7 | CSV export of the board, scope only | ✅ | "Export CSV" (built in the browser from the scoped board data) |
+
+Migrations: `0007_dashboard.sql` (`projects.stuck_after_days`, `tasks.stage_entered_at`), `0008_backfill_stage_entered_at.sql`.
+**Tests:** `apps/api/test/dashboard.test.ts` — 6 tests (81 total).
+
+---
+
+## Module 6 detail
+
+| FR | Requirement | Status | Where (API / UI) |
+|---|---|---|---|
+| FR-6.1 | Raise a bug (title, steps, severity), BTR-n per org, stage recorded | ✅ (attachments ⏸) | `POST /o/:slug/bugs` · task panel "Report bug" |
+| FR-6.2 | Fixer defaults to the task's developer; Supervisor can change | ✅ | first work stage, latest round · fixer picker in the bug dialog |
+| FR-6.3 | open → in progress → fixed → verified → closed, reopen | ✅ | `POST /bugs/:id/start|fix|verify|reopen` (fixer never verifies own fix) |
+| FR-6.4 | Close reason required; duplicate links the original | ✅ | `POST /bugs/:id/close` (DB check constraints too) |
+| FR-6.5 | Attribution with dispute; only confirmed counts | ✅ | `PUT /bugs/:id/attribution`, `POST /bugs/:id/dispute` · "Came from" box |
+| FR-6.6 | QA with open bugs → Bug Fix (fixers assigned); gate before Final Approval | ✅ | `engine.ts` (`enterStage`, `passStage` 409 `OPEN_BUGS`, `releaseIfClear`) |
+| FR-6.7 | Bug list with filters; open-bug counts on task rows | ✅ | `GET /bugs?status&severity&projectKey&assigneeId&q` · `BugsPage`, red bug badge on rows |
+
+Open = open, in progress, fixed, reopened; verified and closed count as resolved. When the last open bug on a blocked task is verified or closed, the task moves on automatically.
+Migration: `0006_bug_reports.sql` (`bug_reports`, `organizations.next_bug_number`).
+**Tests:** `apps/api/test/bugs.test.ts` — 6 tests (75 total).
+
+---
+
 ## Module 5 detail
 
 | FR | Requirement | Status | Where (API / UI) |
@@ -135,7 +265,7 @@ Who manages a project: Owner/Admin always; a Supervisor when the project has no 
 | FR-5.8 | Forgotten-time requests with approval | ✅ | `POST/GET/DELETE /time/requests`, `POST /requests/:id/decide` (≤14 days back, ≤16 h, not self, no overlap) · Request time dialog, Approvals tab |
 | FR-5.9 | Supervisor corrections with reason (audited) | ✅ | `PATCH/DELETE /time/entries/:id` · pencil / bin on entries |
 | FR-5.10 | Weekly timesheet, submit / approve / reject, locked once approved | ✅ | `GET /time/timesheet`, `POST /timesheet/submit|decide|reopen` (reopen = Admin) · `TimePage` |
-| — | Disconnect auto-pause, end-of-day stop | ⏸ | Module 9 (presence) and Module 10 (attendance) |
+| — | Disconnect auto-pause, end-of-day stop | ✅ | `sweepDisconnected` (Module 9), `runDayEnd` (Module 10) |
 
 Per-person tracked time on a task is shown only to that person and the project's managers; the task total is visible to all.
 Migration: `0005_time_tracking.sql` (`time_entries`, `time_requests`, `timesheets`; needs the `btree_gist` extension, loaded in PGlite via `@electric-sql/pglite/contrib/btree_gist`).
@@ -151,7 +281,7 @@ Migration: `0005_time_tracking.sql` (`time_entries`, `time_requests`, `timesheet
 | FR-4.2 | Stage settings (kind, passes, send back, default assignee, rules) | ✅ | `PUT /pipelines/:id/stages` · stage editor |
 | FR-4.3 | Pass a stage; advance when required passes are met | ✅ | `POST /tasks/:id/pass` · "Pass {stage}" / "Pass stage for the team" |
 | FR-4.4 | Send back with a reason; new round with the same people | ✅ | `POST /tasks/:id/send-back` · Send back dialog |
-| FR-4.5 | Open-bug gate | 🟡 wired; `openBugCount()` returns 0 until Module 6 | `modules/tasks/engine.ts` |
+| FR-4.5 | Open-bug gate | ✅ (with Module 6) | `openBugCount()` / `releaseIfClear()` in `modules/tasks/engine.ts` |
 | FR-4.6 | Separation of duties, override with logged reason | ✅ | assignees PUT → `SEPARATION_OF_DUTIES` / `overrideReason` |
 | FR-4.7 | Auto-skip Bug Fix; supervisor skip with reason | ✅ | `skip_when_no_bugs` stage flag · `POST /tasks/:id/skip` |
 | FR-4.8 | Timeline of every stage change | ✅ | `task_transitions` · task panel "Timeline" |
@@ -171,8 +301,9 @@ apps/api/src/
   env.ts              config from env vars (all have dev defaults)
   db/schema.ts        Drizzle schema   db/client.ts  PGlite or Postgres   db/migrate.ts
   middleware/auth.ts  requireAuth (JWT, no DB hit), requireMember (org + role), clientIp
-  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
-  lib/                ids (uuidv7), crypto, password (argon2id), errors, validate, rate-limit, mailer
+  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|bugs|dashboard|rooms|presence|attendance|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
+  lib/                ids (uuidv7), crypto, password (argon2id), errors, validate, rate-limit, mailer, tz (org time zone maths)
+  realtime/           hub.ts (socket rooms, devices, knocks, debounced presence), socket.ts (Socket.io on the same HTTP server)
 apps/web/src/
   main.tsx, router.tsx (lazy routes + guards)
   lib/api.ts          typed Hono RPC client, in-memory access token, silent refresh
@@ -181,9 +312,15 @@ apps/web/src/
   pages/auth/*        login, signup, forgot/reset, verify, invite
   components/work.tsx PriorityBadge, StageChip, AvatarStack, DueDate
   components/timer.tsx timerQuery, TimerPill (sidebar / mobile header), TimerButton (play/pause)
+  components/bugs.tsx  SeverityBadge, BugStatusBadge, BugCount, RaiseBugDialog, BugDialog
+  components/presence.tsx  usePresence, PresenceDot/Avatar/Label, StatusMenu
+  components/attendance.tsx ClockWidget (clock in/out, breaks)
+  lib/realtime.ts     socket (lazy chunk), event → query invalidation, toasts, watchRoom
   pages/app/*         AppShell, HomePage, MembersPage, TeamsPage, AccountPage, CreateOrgPage,
                       ProjectsPage, ProjectPage (list/board), TaskPanel + TaskActions (pass/send back/timeline),
-                      MyTasksPage, PipelinesPage, TimePage (week grid, entries, requests, approvals)
+                      MyTasksPage, PipelinesPage, TimePage (week grid, entries, requests, approvals), BugsPage,
+                      DashboardPage (alerts, live board, pipeline overview), MemberDashboardPage,
+                      RoomsPage, RoomPage (chat, roll call, knocks), AttendancePage (reports, corrections, holidays)
 packages/shared/src   roles, Zod schemas (index), zod-free browser entry (client.ts)
 ```
 
@@ -205,8 +342,8 @@ pnpm db:generate      # after changing apps/api/src/db/schema.ts → new SQL mig
 
 ## Next steps
 
-1. **Module 6 — bug reports (BTR):** report bugs against a task, severity, fix/verify loop; switches on the open-bug gate and the Bug Fix stage (`openBugCount()` in `modules/tasks/engine.ts`).
-2. Then the live board (Module 7 v1) and basic notifications (Module 12): time requests and submitted weeks should notify the reviewer.
-3. Deferred from Module 3: attachments (needs object storage), bulk actions, Ctrl+K menu, @mention notifications.
-4. Deferred from Module 5: auto-pause on disconnect (Module 9), stop at end of day (Module 10), org settings page for check-in interval / max hours / manual time (Settings).
-5. Before the pilot: real email provider, Google sign-in, deploy to the Oracle Always Free VM.
+1. **Module 12 (basic) — notifications:** in-app bell + list; fixer told about new or reopened bugs, reviewer told about time requests and submitted weeks, assignee told about new assignments. Completes Phase 1.
+2. **Pilot checklist:** real email provider, Google sign-in, deploy to the Oracle Always Free VM, seed the team's real project.
+3. **Org settings page** — now needed: work days and hours, late grace, time zone, disconnect auto-pause, check-in interval, max hours, manual time (all are columns already; only the UI is missing).
+4. Then Module 11 (meetings, LiveKit), which also brings voice/video into rooms and the "In a meeting" presence state.
+5. Deferred: attachments (needs object storage), bulk actions, Ctrl+K menu, @mentions; leave requests; Redis for presence when running more than one API process.

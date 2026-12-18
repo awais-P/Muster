@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ListChecks } from 'lucide-react';
 import { Link } from 'react-router';
 import { Card, EmptyState, Notice, Spinner } from '../../components/ui';
+import { BugCount } from '../../components/bugs';
 import { hm, TimerButton } from '../../components/timer';
 import { DueDate, PriorityBadge, StageChip, taskKey } from '../../components/work';
 import { errorMessage } from '../../lib/api';
@@ -32,7 +33,7 @@ export default function MyTasksPage() {
                     <PriorityBadge p={t.priority} compact />
                     <span className="font-mono text-[12px] text-muted w-16 shrink-0">{taskKey(t.projectKey, t.number)}</span>
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium truncate">{t.title}</p>
+                      <p className="font-medium flex items-center gap-2"><span className="truncate">{t.title}</span><BugCount n={t.openBugs} /></p>
                       <p className="text-[12.5px] text-muted truncate">{t.projectName}{t.externalRef ? ` · CRF ${t.externalRef}` : ''}</p>
                     </div>
                     <span className="hidden sm:inline"><StageChip name={t.stageName} color={t.stageColor} /></span>

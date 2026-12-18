@@ -3,7 +3,7 @@
 import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import type { MemberCtx } from '../../context';
 import type { Tx } from '../../db/client';
-import { pipelineStages, projects, taskAssignments, tasks, taskTransitions } from '../../db/schema';
+import { bugReports, pipelineStages, projects, taskAssignments, tasks, taskTransitions } from '../../db/schema';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors';
 import { canManageProject } from '../projects/routes';
 import { stopForAssignments, stopForTask } from '../time/service';
@@ -11,9 +11,14 @@ import { stopForAssignments, stopForTask } from '../time/service';
 type Stage = typeof pipelineStages.$inferSelect;
 type Actor = MemberCtx['membership'];
 
-/** Open bug reports on a task. Bug reports arrive with Module 6; until then nothing blocks or un-skips. */
-export async function openBugCount(_tx: Tx, _taskId: string): Promise<number> {
-  return 0;
+/** Bug statuses that still need work or verification; `verified` and `closed` count as resolved (spec §3.4.3). */
+export const OPEN_BUG_STATUSES = ['open', 'in_progress', 'fixed', 'reopened'] as const;
+
+/** Open bug reports on a task: they route it into Bug Fix and hold it before Final Approval (FR-4.5, FR-6.6). */
+export async function openBugCount(tx: Tx, taskId: string): Promise<number> {
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(bugReports)
+    .where(and(eq(bugReports.taskId, taskId), inArray(bugReports.status, [...OPEN_BUG_STATUSES])));
+  return r?.n ?? 0;
 }
 
 /** Loads the task (row-locked), its project and its ordered stages, and works out what the actor may do. */
@@ -40,8 +45,9 @@ async function latestRound(tx: Tx, taskId: string, stageId: string) {
 }
 
 const log = (tx: Tx, v: typeof taskTransitions.$inferInsert) => tx.insert(taskTransitions).values(v);
+/** Every task update in the engine; a stage change also restarts the "time in stage" clock (FR-7.3 stuck tasks). */
 const touch = (tx: Tx, taskId: string, set: Partial<typeof tasks.$inferInsert> = {}) =>
-  tx.update(tasks).set({ ...set, updatedAt: new Date(), version: sql`${tasks.version} + 1` }).where(eq(tasks.id, taskId));
+  tx.update(tasks).set({ ...set, ...(set.currentStageId ? { stageEnteredAt: sql`now()` } : {}), updatedAt: new Date(), version: sql`${tasks.version} + 1` }).where(eq(tasks.id, taskId));
 
 /**
  * Entering a stage: if its latest round was already worked on (passed / sent back), start a new round
@@ -51,6 +57,19 @@ async function enterStage(tx: Tx, taskId: string, stage: Stage, actorId: string 
   const round = await latestRound(tx, taskId, stage.id);
   const rows = await tx.select({ assigneeId: taskAssignments.assigneeId, status: taskAssignments.status }).from(taskAssignments)
     .where(and(eq(taskAssignments.taskId, taskId), eq(taskAssignments.stageId, stage.id), eq(taskAssignments.round, round)));
+  if (stage.skipWhenNoBugs) {
+    // Bug Fix (FR-6.6): the people fixing the open bugs work this stage, so their timers count toward it.
+    const fixers = (await tx.selectDistinct({ id: bugReports.assignedTo }).from(bugReports)
+      .where(and(eq(bugReports.taskId, taskId), inArray(bugReports.status, [...OPEN_BUG_STATUSES]))))
+      .map((f) => f.id).filter((id): id is string => !!id);
+    if (fixers.length) {
+      // Untouched round (or none yet): add the missing fixers to it. A worked round: start the next one with the current fixers.
+      const reuse = rows.every((r) => r.status === 'pending');
+      const people = reuse ? fixers.filter((id) => !rows.some((r) => r.assigneeId === id)) : fixers;
+      if (people.length) await tx.insert(taskAssignments).values(people.map((assigneeId) => ({ taskId, stageId: stage.id, assigneeId, round: reuse ? round : round + 1, assignedBy: actorId })));
+      return;
+    }
+  }
   if (!rows.length) {
     if (stage.defaultAssigneeId) await tx.insert(taskAssignments).values({ taskId, stageId: stage.id, assigneeId: stage.defaultAssigneeId, round, assignedBy: actorId });
     return;
@@ -110,6 +129,10 @@ const assertActive = (c: Ctx) => {
 export async function passStage(tx: Tx, c: Ctx, actor: Actor): Promise<MoveResult> {
   assertActive(c);
   if (c.current.kind === 'done') throw badRequest('This task is already done');
+  if (c.current.blockOnOpenBugs) {
+    const bugs = await openBugCount(tx, c.task.id);
+    if (bugs > 0) throw new AppError(409, 'OPEN_BUGS', `${bugs} open bug report${bugs === 1 ? '' : 's'} must be verified or closed before ${c.current.name} can pass`);
+  }
   if (c.mine) {
     await stopForAssignments(tx, [c.mine.id], 'stop');
     await tx.update(taskAssignments).set({ status: 'passed', completedAt: new Date() }).where(eq(taskAssignments.id, c.mine.id));
@@ -118,6 +141,12 @@ export async function passStage(tx: Tx, c: Ctx, actor: Actor): Promise<MoveResul
     if (passes < required) {
       await touch(tx, c.task.id);
       return { advanced: false, stageId: c.current.id, status: c.task.status, passes, required };
+    }
+    // Enough passes: the rest of this round is no longer needed (otherwise it lingers as "pending" in My Tasks forever).
+    const rest = c.roundRows.filter((a) => a.id !== c.mine!.id && (a.status === 'pending' || a.status === 'in_progress')).map((a) => a.id);
+    if (rest.length) {
+      await stopForAssignments(tx, rest, 'stop');
+      await tx.update(taskAssignments).set({ status: 'skipped', completedAt: new Date() }).where(inArray(taskAssignments.id, rest));
     }
     const moved = await moveForward(tx, c, actor.id, 'advance', null);
     if (moved.advanced) await stopForTask(tx, c.task.id, 'stop');
@@ -148,6 +177,10 @@ export async function skipStage(tx: Tx, c: Ctx, actor: Actor, reason: string): P
   assertActive(c);
   if (!c.isManager) throw forbidden('Only this project’s supervisors can skip a stage');
   if (c.current.kind === 'done') throw badRequest('This task is already done');
+  if (c.current.blockOnOpenBugs) {
+    const bugs = await openBugCount(tx, c.task.id);
+    if (bugs > 0) throw new AppError(409, 'OPEN_BUGS', `${bugs} open bug report${bugs === 1 ? '' : 's'} must be verified or closed before ${c.current.name} can be skipped`);
+  }
   await closeRound(tx, c, 'skipped', 'supervisor');
   return moveForward(tx, c, actor.id, 'skip', reason);
 }
@@ -169,8 +202,24 @@ export async function reopenTask(tx: Tx, c: Ctx, actor: Actor, reason: string, t
   const target = toStageId ? working.find((s) => s.id === toStageId)
     : c.current.kind === 'done' ? working[working.length - 1] : c.current;
   if (!target) throw badRequest('Choose a working stage to reopen into');
+  if (target.blockOnOpenBugs) {
+    const bugs = await openBugCount(tx, c.task.id);
+    if (bugs > 0) throw new AppError(409, 'OPEN_BUGS', `${bugs} open bug report${bugs === 1 ? ' is' : 's are'} still open: reopen into an earlier stage (e.g. Bug Fix) instead`);
+  }
   await log(tx, { taskId: c.task.id, fromStageId: c.current.id, toStageId: target.id, kind: 'reopen', actorId: actor.id, reason });
   await touch(tx, c.task.id, { currentStageId: target.id, status: 'open', completedAt: null });
   await enterStage(tx, c.task.id, target, actor.id);
   return { status: 'open', stageId: target.id };
+}
+
+/**
+ * A task waiting at a bug gate moves on by itself once its last open bug is verified or closed
+ * (called from the bug routes in the same transaction). Recorded as an automatic advance.
+ */
+export async function releaseIfClear(tx: Tx, orgId: string, taskId: string) {
+  const c = await loadForTransition(tx, orgId, taskId, { id: '', role: 'member' });
+  if (c.task.status !== 'blocked' || (await openBugCount(tx, taskId)) > 0) return null;
+  const moved = await moveForward(tx, c, null, 'advance', null);
+  if (moved.advanced) await stopForTask(tx, taskId, 'stop');
+  return moved;
 }

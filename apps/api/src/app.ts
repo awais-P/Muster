@@ -4,6 +4,11 @@ import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv, Deps } from './context';
 import { AppError } from './lib/errors';
 import { accountRoutes } from './modules/account/routes';
+import { bugRoutes } from './modules/bugs/routes';
+import { attendanceRoutes } from './modules/attendance/routes';
+import { dashboardRoutes } from './modules/dashboard/routes';
+import { presenceRoutes } from './modules/presence/routes';
+import { roomRoutes } from './modules/rooms/routes';
 import { authRoutes } from './modules/auth/routes';
 import { devRoutes } from './modules/dev/routes';
 import { orgInvitationRoutes, publicInvitationRoutes } from './modules/invitations/routes';
@@ -29,6 +34,11 @@ export function createApp(deps: Deps) {
     .route('/o/:slug/tasks', taskRoutes(deps))
     .route('/o/:slug/my-tasks', myTaskRoutes(deps))
     .route('/o/:slug/time', timeRoutes(deps))
+    .route('/o/:slug/bugs', bugRoutes(deps))
+    .route('/o/:slug/dashboard', dashboardRoutes(deps))
+    .route('/o/:slug/rooms', roomRoutes(deps))
+    .route('/o/:slug/presence', presenceRoutes(deps))
+    .route('/o/:slug/attendance', attendanceRoutes(deps))
     .route('/o/:slug', orgScopedRoutes(deps))
     .route('/invitations', publicInvitationRoutes(deps))
     .route('/dev', devRoutes(deps));
@@ -44,6 +54,11 @@ export function createApp(deps: Deps) {
 
   app.onError((err, c) => {
     if (err instanceof AppError) return c.json(err.toBody(), err.status);
+    // Postgres codes that mean bad input, not a server fault: a malformed id in the URL (22P02) is simply
+    // "not found"; a unique clash that slipped past a pre-check (23505) is a conflict.
+    const code = (err as { code?: string; cause?: { code?: string } }).code ?? (err as { cause?: { code?: string } }).cause?.code;
+    if (code === '22P02') return c.json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404);
+    if (code === '23505') return c.json({ error: { code: 'CONFLICT', message: 'That already exists. Refresh and try again.' } }, 409);
     console.error(err);
     return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' } }, 500);
   });

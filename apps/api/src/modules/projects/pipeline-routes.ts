@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { atLeast, createPipelineSchema, saveStagesSchema, updatePipelineSchema } from '@muster/shared';
 import type { AppEnv, Deps, MemberCtx } from '../../context';
 import type { Tx } from '../../db/client';
-import { memberships, pipelines, pipelineStages, projects, tasks } from '../../db/schema';
+import { memberships, pipelines, pipelineStages, projects, taskAssignments, tasks } from '../../db/schema';
 import { audit } from '../../lib/audit';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { validate } from '../../lib/validate';
@@ -71,6 +71,7 @@ export const pipelineRoutes = (deps: Deps) =>
         const p = await loadPipeline(tx, org.id, c.req.param('id'));
         if (!canEdit(membership, p)) throw forbidden('You can only change pipelines you created');
         if (input.isDefault && !atLeast(membership.role, 'admin')) throw forbidden('Only Admins choose the default pipeline');
+        if (input.isDefault && p.isArchived) throw badRequest('Restore this pipeline before making it the default');
         if (input.isDefault) await tx.update(pipelines).set({ isDefault: false }).where(and(eq(pipelines.orgId, org.id), eq(pipelines.isDefault, true)));
         const [row] = await tx.update(pipelines).set({
           ...(input.name !== undefined ? { name: input.name } : {}),
@@ -113,6 +114,12 @@ export const pipelineRoutes = (deps: Deps) =>
           if (busy.length) {
             const name = removed.find((r) => r.id === busy[0]!.stageId)!.name;
             throw conflict(`Move the ${busy[0]!.n} task(s) out of “${name}” before removing it`);
+          }
+          // Removing a stage would delete who worked it and their tracked time (assignments cascade): refuse once used.
+          const [used] = await tx.select({ stageId: taskAssignments.stageId }).from(taskAssignments).where(inArray(taskAssignments.stageId, removed.map((r) => r.id))).limit(1);
+          if (used) {
+            const name = removed.find((r) => r.id === used.stageId)!.name;
+            throw conflict(`“${name}” has work history on tasks. Copy the pipeline without it for new projects instead.`);
           }
         }
 

@@ -95,6 +95,7 @@ How to apply it:
 - **Dialogs:** add `data-autofocus` to the field that should get the cursor when it is not the first one.
 - **Editing docs with scripts:** every replace must assert its anchor exists (a silent no-op once dropped the Module 3 section of PROGRESS.md).
 - **Timers stop only through `modules/time/service.ts`** (`stopEntries` and helpers), which also updates the totals; any code that moves a task or removes a person must call it in the same transaction.
+- **Never append to a migration while the dev API is running:** `tsx watch` applies a new `.sql` file the moment it appears. Stop the API, or put follow-up SQL in a new migration.
 - **Every new behaviour gets an API integration test** in `apps/api/test/` (they run against in-memory PGlite in ~1 s).
 
 ## 7. Conventions
@@ -145,4 +146,37 @@ How to apply it:
 | 2026-12-05 | Timesheet days follow the org time zone; an entry counts on the day it started | Simple and stable; night shifts crossing midnight are rare for the pilot |
 | 2026-12-05 | Only approved weeks are locked; submitted weeks can still be corrected by a supervisor | Lets a reviewer fix a mistake before approving |
 | 2026-12-05 | Per-person tracked time on a task is hidden from non-managers (task total stays visible) | Avoids peer comparison; supervisors still see everything in scope |
-
+| 2026-12-19 | Bugs in `fixed` still count as open; only `verified` / `closed` resolve them | Spec §3.4.3: "verified counts as resolved for gates" |
+| 2026-12-19 | Passing a stage with `block_on_open_bugs` (Final Approval) is refused while bugs are open (409 `OPEN_BUGS`) | A bug raised inside Final Approval must not slip through |
+| 2026-12-19 | A blocked task moves on automatically when its last open bug is verified or closed (actor recorded as none) | Nobody has to remember to re-pass the Bug Fix stage |
+| 2026-12-19 | Entering Bug Fix assigns the fixers of the open bugs (new round if the last one was worked) | FR-6.6 "time logged on fixes counts toward that stage" needs an assignment to time |
+| 2026-12-19 | The fixer can never verify their own fix; testers who did not raise the bug can | Same separation-of-duties idea as FR-4.6 |
+| 2026-12-19 | Bug attachments deferred until object storage exists | $0 budget; no file storage yet |
+| 2026-12-19 | Dashboard v1 polls (board 15 s, overview 60 s) instead of sockets | Sockets arrive with presence (Module 9); polling one grouped query per tick is cheap |
+| 2026-12-19 | `tasks.stage_entered_at` set by the engine's `touch()` on every stage change | Stuck-task checks read one indexed column instead of scanning transitions |
+| 2026-12-19 | "Stuck" counts working days (org work days and time zone); calendar days pre-filter in SQL | Matches spec's "3 working days"; pre-filter is a safe upper bound |
+| 2026-12-19 | Timer alerts: unanswered "Still working?" or within 2 hours of the max-hours stop | The job already stops timers at the limit, so "longer than max hours" never shows |
+| 2026-12-19 | CSV export is built in the browser from the scoped board data | No extra endpoint; contains exactly what the requester can see |
+| 2026-12-19 | Member page bug counts include only bugs attributed to that person, not ones they are fixing | Fairness: fixing a bug is not causing it |
+| 2026-12-19 | Socket.io runs inside the API process; one `Hub` emits to rooms `org:`, `user:`, `room:`; tests use a hub without a server | $0: no separate realtime service; the same code path in tests |
+| 2026-12-19 | Device presence (online/away) lives in memory; working / in a room come from the DB | Fast and free; move device state to Redis only when there is more than one API process |
+| 2026-12-19 | Disconnect handling is a 30 s sweep with a 60 s grace (closes the visit as `disconnected`, pauses the timer only if the org enables it) | Survives flaky Wi-Fi and page reloads; no timers per socket |
+| 2026-12-19 | Presence broadcasts are debounced (150 ms) and only changed rows are sent | One event per burst instead of one per action |
+| 2026-12-19 | Web socket client is a lazy chunk; polling stays as a safety net | First page load is unaffected; a dropped socket never leaves stale data for long |
+| 2026-12-19 | Clock-out stops the running timer and leaves the room; a break pauses the timer | Time on tasks cannot exceed time at work |
+| 2026-12-19 | Day-end cut-off = max(work end, clock-in) + 4 h; the session is closed as `auto_day_end` and flagged `needs_review` | Spec gives no number; 4 h covers overtime without leaving days open forever |
+| 2026-12-19 | Workday corrections reuse `time_requests` (kind `clock_in`/`clock_out`, no task) and the Time → Approvals queue | One approval inbox for supervisors |
+| 2026-12-19 | Roll call "expected" = the room's list, else its team (team leads count) | A team room without a list should still produce a roll call |
+| 2026-12-19 | Archiving a room closes open visits with reason `removed` | Nobody stays "in" a room that no longer shows |
+| 2026-12-19 | New `organizations.attendance_since` (defaults to the day the column was added, org local date) | Days before the org started using Muster must not show as absences |
+| 2026-12-19 | Absences are computed (work days − holidays − sessions), never stored | Changing a holiday or work days fixes history automatically |
+| 2026-12-19 | Malformed ids in the URL return 404 and unique clashes 409 from the global error handler | A bad link must never look like a server crash |
+| 2026-12-19 | A timesheet week can be approved only after it ends (org time zone); future weeks cannot be submitted | BR-18 lock must not be changed by timers still running in that week |
+| 2026-12-19 | Room roll call is for Supervisors (their scope) and Admins only | BR-17: members never see colleagues' attendance |
+| 2026-12-19 | No timer during a break or within 8 h after clocking out; people who never clock in can still time | Time on tasks ≤ time at work, but attendance stays optional |
+| 2026-12-19 | A workday fix for a day that is still open is refused (request and approval) | Clock out first; avoids a closed day with a running timer |
+| 2026-12-19 | Invitations are re-validated against the inviter at accept time | A removed or demoted inviter's links must stop working (BR-14) |
+| 2026-12-19 | Supervisor scope never contains Owners/Admins; team leads may add Members only | FR-2.5 / BR-17: managers are not managed by a Supervisor |
+| 2026-12-19 | Suspend/remove/role change cuts live sockets; revoked sessions are swept every 30 s | Real-time access follows the same rules as HTTP |
+| 2026-12-19 | Pipeline stages with work history cannot be removed (copy the pipeline instead) | Assignment history and per-person time must survive |
+| 2026-12-19 | Wall-clock inputs in the web app use the org time zone (`lib/tz.ts`), never the browser's | A laptop on another zone must not shift attendance or roll call |

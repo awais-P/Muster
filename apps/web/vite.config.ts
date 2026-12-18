@@ -9,7 +9,7 @@ export default defineConfig({
     port: 5180,
     strictPort: true,
     // Same-origin API in dev: the refresh cookie stays SameSite=Strict and no CORS is needed.
-    proxy: { '/api': 'http://localhost:8787' },
+    proxy: { '/api': 'http://localhost:8787', '/socket.io': { target: 'http://localhost:8787', ws: true } },
   },
   build: { target: 'es2022', sourcemap: false, cssMinify: true },
 });

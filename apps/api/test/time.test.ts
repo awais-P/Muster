@@ -189,11 +189,19 @@ describe('FR-5.9 corrections, FR-5.10 timesheets', () => {
 
     expect((await time('gus', 'POST', '/timesheet/submit', { week: sheet.week })).body.status).toBe('submitted');
     expect((await time('sup', 'GET', '/approvals')).body.timesheets.map((x: any) => x.memberId)).toContain(mid.gus);
-    expect((await time('sup', 'POST', '/timesheet/decide', { memberId: mid.gus, week: sheet.week, approve: true })).body.status).toBe('approved');
+    // BR-18: a week that is still running cannot be approved (new timers would change a locked week).
+    expect((await time('sup', 'POST', '/timesheet/decide', { memberId: mid.gus, week: sheet.week, approve: true })).status).toBe(409);
+    expect((await time('gus', 'POST', '/timesheet/submit', { week: '2999-01-04' })).status).toBe(400); // not started yet
+
+    // Last week is over: move the entry there, submit and approve it.
+    await h.deps.db.execute(sql`UPDATE time_entries SET started_at = started_at - interval '7 days', ended_at = ended_at - interval '7 days' WHERE id = ${e.id}`);
+    const last = new Date(Date.parse(`${sheet.week}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+    expect((await time('gus', 'POST', '/timesheet/submit', { week: last })).body.status).toBe('submitted');
+    expect((await time('sup', 'POST', '/timesheet/decide', { memberId: mid.gus, week: last, approve: true })).body.status).toBe('approved');
 
     expect((await time('sup', 'DELETE', `/entries/${e.id}`, { reason: 'Duplicate entry' })).status).toBe(409); // locked
-    expect((await time('sup', 'POST', '/timesheet/reopen', { memberId: mid.gus, week: sheet.week, reason: 'Late correction' })).status).toBe(403);
-    expect((await time('owner', 'POST', '/timesheet/reopen', { memberId: mid.gus, week: sheet.week, reason: 'Late correction' })).body.status).toBe('open');
+    expect((await time('sup', 'POST', '/timesheet/reopen', { memberId: mid.gus, week: last, reason: 'Late correction' })).status).toBe(403);
+    expect((await time('owner', 'POST', '/timesheet/reopen', { memberId: mid.gus, week: last, reason: 'Late correction' })).body.status).toBe('open');
     expect((await time('sup', 'DELETE', `/entries/${e.id}`, { reason: 'Duplicate entry' })).status).toBe(200);
     expect((await detail(t.taskId)).task.trackedSeconds).toBe(0);
   });

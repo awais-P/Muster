@@ -2,7 +2,7 @@ import { and, asc, desc, eq, exists, inArray, isNull, notInArray, sql, type SQL 
 import { Hono } from 'hono';
 import { atLeast, commentSchema, createTaskSchema, reasonSchema, reopenSchema, sendBackSchema, setAssigneesSchema, taskFilterSchema, updateTaskSchema } from '@muster/shared';
 import type { AppEnv, Deps } from '../../context';
-import { memberships, pipelineStages, projects, sections, taskAssignments, taskComments, tasks, taskTransitions, users } from '../../db/schema';
+import { bugReports, memberships, pipelineStages, projects, sections, taskAssignments, taskComments, tasks, taskTransitions, users } from '../../db/schema';
 import { audit } from '../../lib/audit';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { validate } from '../../lib/validate';
@@ -17,6 +17,8 @@ const taskColumns = {
   id: tasks.id, number: tasks.number, externalRef: tasks.externalRef, title: tasks.title, priority: tasks.priority, status: tasks.status,
   sectionId: tasks.sectionId, currentStageId: tasks.currentStageId, dueAt: tasks.dueAt, estimateMinutes: tasks.estimateMinutes,
   trackedSeconds: tasks.trackedSeconds, sendBackCount: tasks.sendBackCount, version: tasks.version, updatedAt: tasks.updatedAt,
+  // FR-6.7 open-bug count on every row; one indexed count per row (bug_reports_task_status_idx).
+  openBugs: sql<number>`(SELECT count(*)::int FROM bug_reports b WHERE b.task_id = "tasks"."id" AND b.status IN ('open', 'in_progress', 'fixed', 'reopened'))`,
 };
 
 /** Search-as-you-type: "ERP-42" / "42" match the number, otherwise prefix words over title + client reference (GIN index). */
@@ -104,7 +106,7 @@ export const taskRoutes = (deps: Deps) =>
         .where(and(eq(tasks.id, c.req.param('id')), eq(tasks.orgId, org.id))).limit(1);
       if (!row) throw notFound('Task not found');
       const { search: _search, ...task } = row.task;
-      const [stages, assignments, comments, manageable, transitions] = await Promise.all([
+      const [stages, assignments, comments, manageable, transitions, bugs] = await Promise.all([
         stagesOf(deps.db, [row.project.pipelineId]),
         deps.db.select({ id: taskAssignments.id, stageId: taskAssignments.stageId, assigneeId: taskAssignments.assigneeId, round: taskAssignments.round, status: taskAssignments.status, trackedSeconds: taskAssignments.trackedSeconds })
           .from(taskAssignments).where(eq(taskAssignments.taskId, task.id)).orderBy(asc(taskAssignments.round)),
@@ -116,10 +118,18 @@ export const taskRoutes = (deps: Deps) =>
           reason: taskTransitions.reason, createdAt: taskTransitions.createdAt, actorName: users.fullName })
           .from(taskTransitions).leftJoin(memberships, eq(memberships.id, taskTransitions.actorId)).leftJoin(users, eq(users.id, memberships.userId))
           .where(eq(taskTransitions.taskId, task.id)).orderBy(asc(taskTransitions.createdAt), asc(taskTransitions.id)).limit(300), // UUIDv7 ids break ties within one transaction
+        deps.db.select({ id: bugReports.id, number: bugReports.number, title: bugReports.title, severity: bugReports.severity, status: bugReports.status,
+          assignedTo: bugReports.assignedTo, raisedBy: bugReports.raisedBy, reopenCount: bugReports.reopenCount, createdAt: bugReports.createdAt })
+          .from(bugReports).where(eq(bugReports.taskId, task.id)).orderBy(asc(bugReports.number)).limit(200),
       ]);
       // Per-person time is visible to that person and to the project's managers only; the task total stays public.
       const visible = manageable ? assignments : assignments.map((a) => (a.assigneeId === membership.id ? a : { ...a, trackedSeconds: null }));
-      return c.json({ task, project: { key: row.project.key, name: row.project.name }, stages, assignments: visible, comments, manageable, transitions });
+      // FR-6.7: the bug list is for people on the task (and managers); everyone else sees the open count on the row only.
+      const onTask = manageable || assignments.some((a) => a.assigneeId === membership.id);
+      const myKinds = new Set(assignments.filter((a) => a.assigneeId === membership.id).map((a) => stages.find((s) => s.id === a.stageId)?.kind));
+      const canRaiseBug = (manageable || myKinds.has('qa') || myKinds.has('review') || myKinds.has('approval')) && task.status !== 'done' && task.status !== 'cancelled';
+      return c.json({ task, project: { key: row.project.key, name: row.project.name }, stages, assignments: visible, comments, manageable, transitions,
+        bugs: onTask ? bugs : bugs.filter((b) => b.raisedBy === membership.id || b.assignedTo === membership.id), canRaiseBug });
     })
 
     .patch('/:id', validate('json', updateTaskSchema), async (c) => {
@@ -160,6 +170,8 @@ export const taskRoutes = (deps: Deps) =>
           .from(tasks).innerJoin(projects, eq(projects.id, tasks.projectId)).where(and(eq(tasks.id, c.req.param('id')), eq(tasks.orgId, org.id))).limit(1);
         if (!t) throw notFound('Task not found');
         await assertCanManage(tx, membership, t);
+        // Serialize with passes and send-backs (they lock the task row too), so a row passed meanwhile is never deleted.
+        await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, t.id)).for('update');
         const stageId = c.req.param('stageId');
         const [stage] = await tx.select({ id: pipelineStages.id, kind: pipelineStages.kind, position: pipelineStages.position, separateDuties: pipelineStages.separateDuties }).from(pipelineStages)
           .where(and(eq(pipelineStages.id, stageId), eq(pipelineStages.pipelineId, t.pipelineId))).limit(1);

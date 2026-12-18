@@ -3,7 +3,7 @@
 import { and, eq, inArray, isNull, max, sql, type SQL } from 'drizzle-orm';
 import type { MemberCtx } from '../../context';
 import type { DB, Tx } from '../../db/client';
-import { memberships, organizations, taskAssignments, tasks, timeEntries } from '../../db/schema';
+import { memberships, organizations, taskAssignments, tasks, timeEntries, workBreaks, workSessions } from '../../db/schema';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors';
 
 type EndReason = (typeof timeEntries.$inferSelect)['endReason'] & string;
@@ -17,7 +17,7 @@ export async function stopEntries(tx: DB | Tx, where: SQL, reason: EndReason, en
   const rows = await tx.update(timeEntries)
     .set({ endedAt: sql`greatest(${endAt}, ${timeEntries.startedAt})`, endReason: reason })
     .where(and(isNull(timeEntries.endedAt), where))
-    .returning({ id: timeEntries.id, taskId: timeEntries.taskId, assignmentId: timeEntries.assignmentId, membershipId: timeEntries.membershipId, seconds: timeEntries.durationSeconds });
+    .returning({ id: timeEntries.id, taskId: timeEntries.taskId, assignmentId: timeEntries.assignmentId, membershipId: timeEntries.membershipId, orgId: timeEntries.orgId, seconds: timeEntries.durationSeconds });
   await addToTotals(tx, rows.map((r) => ({ taskId: r.taskId, assignmentId: r.assignmentId, seconds: r.seconds ?? 0 })));
   return rows;
 }
@@ -47,6 +47,15 @@ export const stopForMember = (tx: DB | Tx, membershipId: string, reason: EndReas
 export async function startTimer(tx: Tx, orgId: string, actor: Actor, assignmentId: string) {
   // Lock the member row: two taps from two devices cannot both start a timer.
   await tx.select({ id: memberships.id }).from(memberships).where(eq(memberships.id, actor.id)).for('update');
+  // Time on tasks never exceeds time at work: no timer during a break or after today's clock-out.
+  const [day] = await tx.select({ id: workSessions.id, out: workSessions.clockOutAt }).from(workSessions)
+    .where(eq(workSessions.membershipId, actor.id)).orderBy(sql`${workSessions.clockInAt} DESC`).limit(1);
+  if (day && !day.out) {
+    const [onBreak] = await tx.select({ id: workBreaks.id }).from(workBreaks).where(and(eq(workBreaks.workSessionId, day.id), isNull(workBreaks.endedAt))).limit(1);
+    if (onBreak) throw new AppError(409, 'ON_BREAK', 'You are on a break. End it to start the timer.');
+  } else if (day?.out && Date.now() - day.out.getTime() < 8 * 3600_000) {
+    throw new AppError(409, 'CLOCKED_OUT', 'You have clocked out for today. Clock in again tomorrow, or ask for a fix.');
+  }
   const [a] = await tx.select({
     id: taskAssignments.id, assigneeId: taskAssignments.assigneeId, stageId: taskAssignments.stageId, round: taskAssignments.round,
     status: taskAssignments.status, startedAt: taskAssignments.startedAt,
@@ -79,13 +88,17 @@ export async function runTimerJobs(db: DB, now: Date = new Date()) {
   return db.transaction(async (tx) => {
     const prompted = await tx.update(timeEntries).set({ promptedAt: now })
       .where(and(isNull(timeEntries.endedAt), isNull(timeEntries.promptedAt), sql`coalesce(${timeEntries.confirmedAt}, ${timeEntries.startedAt}) <= ${now}::timestamptz - make_interval(mins => (SELECT ${organizations.checkinIntervalMinutes} FROM ${organizations} WHERE ${organizations.id} = ${timeEntries.orgId}))`))
-      .returning({ id: timeEntries.id });
+      .returning({ id: timeEntries.id, m: timeEntries.membershipId, orgId: timeEntries.orgId });
     const missed = await stopEntries(tx, sql`${timeEntries.promptedAt} <= ${now}::timestamptz - interval '10 minutes'`, 'checkin_missed', sql`${timeEntries.promptedAt}`);
     const tooLong = await stopEntries(tx,
       sql`${timeEntries.startedAt} <= ${now}::timestamptz - make_interval(hours => (SELECT ${organizations.maxTimerHours} FROM ${organizations} WHERE ${organizations.id} = ${timeEntries.orgId}))`,
       'max_hours',
       sql`${timeEntries.startedAt} + make_interval(hours => (SELECT ${organizations.maxTimerHours} FROM ${organizations} WHERE ${organizations.id} = ${timeEntries.orgId}))`);
-    return { prompted: prompted.length, missed: missed.length, tooLong: tooLong.length };
+    // Whose timer changed, so their devices (and presence) can update straight away.
+    const touched = new Map<string, string>();
+    for (const r of prompted) touched.set(r.m, r.orgId);
+    for (const r of [...missed, ...tooLong]) touched.set(r.membershipId, r.orgId);
+    return { prompted: prompted.length, missed: missed.length, tooLong: tooLong.length, touched };
   });
 }
 

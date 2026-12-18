@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { atLeast, ROLE_RANK, transferOwnershipSchema, updateMemberSchema, type Role } from '@muster/shared';
 import type { AppEnv, Deps, MemberCtx } from '../../context';
@@ -10,6 +10,7 @@ import { validate } from '../../lib/validate';
 import { requireAuth, requireMember } from '../../middleware/auth';
 import { inScope, scopeOf, wouldCreateCycle } from './scope';
 import { stopForMember } from '../time/service';
+import { endWorkdayFor } from '../attendance/service';
 
 type Target = { id: string; role: Role; status: string; userId: string };
 
@@ -30,7 +31,7 @@ async function loadTarget(tx: Tx | Deps['db'], orgId: string, id: string): Promi
 /** A supervisor who still has reports or leads teams cannot be demoted to Member. */
 async function assertNoDependants(tx: Tx, orgId: string, id: string) {
   const [[reports], [led]] = await Promise.all([
-    tx.select({ n: count() }).from(memberships).where(and(eq(memberships.orgId, orgId), eq(memberships.reportsToId, id), eq(memberships.status, 'active'))),
+    tx.select({ n: count() }).from(memberships).where(and(eq(memberships.orgId, orgId), eq(memberships.reportsToId, id), ne(memberships.status, 'left'))), // suspended reports come back one day
     tx.select({ n: count() }).from(teams).where(and(eq(teams.orgId, orgId), eq(teams.leadId, id))),
   ]);
   const parts = [reports?.n ? `${reports.n} direct report${reports.n > 1 ? 's' : ''}` : '', led?.n ? `${led.n} team${led.n > 1 ? 's' : ''} they lead` : ''].filter(Boolean);
@@ -42,11 +43,14 @@ export const memberRoutes = (deps: Deps) => {
   async function setStatus(ctx: MemberCtx, id: string, status: 'active' | 'suspended' | 'left') {
     const { org, membership: actor } = ctx;
     if (!atLeast(actor.role, 'admin')) throw forbidden('Only Owners and Admins can suspend or remove members');
-    return deps.db.transaction(async (tx) => {
+    const result = await deps.db.transaction(async (tx) => {
       const target = await loadTarget(tx, org.id, id);
       if (!canManage(actor, target)) throw forbidden(target.role === 'owner' ? 'The Owner cannot be suspended or removed' : 'Admins cannot change other Admins');
       if (target.status === status) return { ok: true };
-      if (status !== 'active') await stopForMember(tx, target.id, 'supervisor'); // a suspended person cannot keep a clock running
+      if (status !== 'active') {
+        await stopForMember(tx, target.id, 'supervisor'); // a suspended person cannot keep a clock running
+        await endWorkdayFor(tx, org.id, target.id); // … or stay clocked in, or sit in a room
+      }
       if (status === 'left') {
         const [reports, led] = await Promise.all([
           tx.update(memberships).set({ reportsToId: null }).where(eq(memberships.reportsToId, target.id)).returning({ id: memberships.id }),
@@ -61,6 +65,12 @@ export const memberRoutes = (deps: Deps) => {
       await audit(tx, { orgId: org.id, actorId: actor.id, action: status === 'active' ? 'member.restored' : 'member.suspended', entityType: 'member', entityId: target.id, changes: { from: target.status, to: status } });
       return { ok: true };
     });
+    if (status !== 'active') {
+      deps.hub.kick(id);
+      deps.hub.touch(org.id, id);
+      deps.hub.emit(`org:${org.id}`, 'rooms:changed');
+    }
+    return result;
   }
 
   return new Hono<AppEnv>()
@@ -108,6 +118,8 @@ export const memberRoutes = (deps: Deps) => {
           changes.role = { from: target.role, to: input.role };
         }
         if (input.reportsToId !== undefined) {
+          // One reporting-line change per org at a time, so two crossing edits cannot form a loop.
+          if (input.reportsToId) await tx.execute(sql`SELECT 1 FROM organizations WHERE id = ${org.id} FOR UPDATE`);
           if (input.reportsToId) {
             const manager = await loadTarget(tx, org.id, input.reportsToId);
             if (manager.status !== 'active') throw badRequest('The manager must be an active member', { reportsToId: 'Inactive member' });
@@ -128,6 +140,8 @@ export const memberRoutes = (deps: Deps) => {
         }
         return row!;
       });
+      // A new role changes what the live connection may watch: make it reconnect and re-check.
+      if (input.role) deps.hub.kick(updated.id);
       return c.json({ member: updated });
     })
 

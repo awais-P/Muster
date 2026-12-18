@@ -116,6 +116,8 @@ export const teamRoutes = (deps: Deps) =>
       if (!canManageMembers(membership, team)) throw forbidden('Only Admins and this team’s lead can change its members');
       const target = await loadTarget(deps.db, org.id, c.req.valid('json').membershipId);
       if (target.status !== 'active') throw badRequest('Only active members can join a team');
+      // Team members fall under the lead's scope (FR-2.5), so a lead may add only people below them.
+      if (!atLeast(membership.role, 'admin') && target.role !== 'member') throw forbidden('Team leads can add Members; ask an Admin to add Supervisors or Admins');
       await deps.db.insert(teamMembers).values({ teamId: team.id, membershipId: target.id }).onConflictDoNothing();
       return c.json({ ok: true }, 201);
     })

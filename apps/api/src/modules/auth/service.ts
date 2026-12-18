@@ -8,6 +8,14 @@ import { randomToken, sha256 } from '../../lib/crypto';
 import { AppError, unauthenticated } from '../../lib/errors';
 
 export const ACCESS_TTL_S = 15 * 60;
+
+/** Sessions revoked within the access-token lifetime: their tokens must keep failing, even after a restart. */
+export async function loadRevokedSessions(deps: Pick<Deps, 'db' | 'revokedSessions'>) {
+  const rows = await deps.db.select({ id: authSessions.id }).from(authSessions)
+    .where(gt(authSessions.revokedAt, new Date(Date.now() - ACCESS_TTL_S * 1000 - 60_000)));
+  deps.revokedSessions.clear();
+  for (const r of rows) deps.revokedSessions.add(r.id);
+}
 const REFRESH_TTL_MS = 30 * 24 * 3600_000;
 const RACE_WINDOW_MS = 10_000;
 export const REFRESH_COOKIE = 'muster_rt';
@@ -65,11 +73,16 @@ export async function rotateSession(c: Context, deps: Deps) {
 
   if (current) {
     const next = randomToken();
-    await deps.db.update(authSessions)
+    // Compare-and-swap on the token hash: of two concurrent refreshes with the same token, exactly one rotates;
+    // the other falls through to the "just rotated" path below.
+    const won = await deps.db.update(authSessions)
       .set({ refreshTokenHash: sha256(next), prevTokenHash: hash, rotatedAt: now, lastUsedAt: now })
-      .where(eq(authSessions.id, current.id));
-    setRefreshCookie(c, deps, next, current.persistent);
-    return signAccessToken(deps, current.userId, current.id);
+      .where(and(eq(authSessions.id, current.id), eq(authSessions.refreshTokenHash, hash), isNull(authSessions.revokedAt)))
+      .returning({ id: authSessions.id });
+    if (won.length) {
+      setRefreshCookie(c, deps, next, current.persistent);
+      return signAccessToken(deps, current.userId, current.id);
+    }
   }
 
   const [stale] = await deps.db.select().from(authSessions).where(eq(authSessions.prevTokenHash, hash)).limit(1);

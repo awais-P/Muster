@@ -39,11 +39,12 @@ export const authRoutes = (deps: Deps) =>
       const ip = clientIp(c, deps.config.trustProxy);
       const key = `${email}|${ip}`;
       if (deps.limits.login.isLimited(key)) throw tooMany();
+      // Count the attempt now, not after the slow hash check: parallel requests must not all slip through.
+      deps.limits.login.hit(key);
 
       const user = await findUserByEmail(deps, email);
       const ok = user?.passwordHash ? await verifyPassword(user.passwordHash, password) : await dummyVerify(password);
       if (!user || !ok) {
-        deps.limits.login.hit(key);
         throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
       }
       deps.limits.login.reset(key);

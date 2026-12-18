@@ -15,6 +15,7 @@ export const updateProjectSchema = z.object({
   description: optionalText(1000),
   teamId: z.uuid().nullable().optional(),
   status: z.enum(['active', 'on_hold', 'archived']).optional(),
+  stuckAfterDays: z.number().int().min(1).max(60).optional(),
 }).refine((v) => Object.keys(v).length > 0, 'Nothing to update');
 
 export const createSectionSchema = z.object({ name: z.string().trim().min(1, 'Enter a name').max(80) });

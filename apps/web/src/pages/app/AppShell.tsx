@@ -1,16 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Check, ChevronsUpDown, Clock, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
+  Bug, CalendarCheck, Check, ChevronsUpDown, Clock, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
 } from 'lucide-react';
-import { Link, NavLink, Outlet, useNavigate, useOutletContext, useParams } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
 import { atLeast, ROLE_LABEL, type Role } from '@muster/shared/client';
 import { LogoMark } from '../../components/brand';
 import { Menu, MenuItem } from '../../components/overlays';
+import { ClockWidget } from '../../components/attendance';
+import { StatusMenu } from '../../components/presence';
 import { TimerPill } from '../../components/timer';
 import { Avatar, Badge, Button, cx, FullPageSpinner } from '../../components/ui';
 import { api, errorMessage, setAccessToken, unwrap } from '../../lib/api';
 import { rememberOrg, useSession, type OrgSummary, type Session } from '../../lib/queries';
+import { useConnected, useRealtime, useToasts } from '../../lib/realtime';
 
 export type ShellContext = { org: OrgSummary; session: Session };
 export const useShell = () => useOutletContext<ShellContext>();
@@ -24,7 +27,10 @@ export default function AppShell() {
   const org = session?.organizations.find((o) => o.slug === slug);
 
   useEffect(() => { if (org) rememberOrg(org.slug); }, [org]);
-  useEffect(() => { setNavOpen(false); }, [slug]);
+  const { pathname } = useLocation();
+  useEffect(() => { setNavOpen(false); }, [pathname]);
+  const qc = useQueryClient();
+  useRealtime(org ? org.slug : '', qc);
 
   if (isPending) return <FullPageSpinner />;
   if (!session || !org) {
@@ -42,11 +48,13 @@ export default function AppShell() {
   const base = `/o/${org.slug}`;
   const nav: NavDef[] = [
     { to: base, label: 'Home', icon: <House /> },
+    { to: `${base}/dashboard`, label: 'Dashboard', icon: <Gauge />, minRole: 'supervisor' },
     { to: `${base}/my-tasks`, label: 'My tasks', icon: <ListChecks /> },
     { to: `${base}/projects`, label: 'Projects', icon: <FolderKanban /> },
+    { to: `${base}/bugs`, label: 'Bugs', icon: <Bug /> },
     { to: `${base}/time`, label: 'Time', icon: <Clock /> },
-    { label: 'Rooms', icon: <DoorOpen />, soon: true },
-    { label: 'Dashboard', icon: <Gauge />, minRole: 'supervisor', soon: true },
+    { to: `${base}/rooms`, label: 'Rooms', icon: <DoorOpen /> },
+    { to: `${base}/attendance`, label: 'Attendance', icon: <CalendarCheck /> },
     { to: `${base}/teams`, label: 'Teams', icon: <UsersRound /> },
     { to: `${base}/members`, label: 'Members', icon: <Users /> },
     { label: 'Settings', icon: <Settings />, minRole: 'admin', soon: true },
@@ -57,11 +65,13 @@ export default function AppShell() {
       <div className="p-3 border-b border-border space-y-2">
         <OrgSwitcher current={org} orgs={session.organizations} />
         <TimerPill slug={org.slug} />
+        <ClockWidget slug={org.slug} />
+        <StatusMenu slug={org.slug} me={org.membershipId} />
       </div>
       <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5" aria-label="Main">
         {nav.filter((n) => !n.minRole || atLeast(org.role, n.minRole)).map((n) =>
           n.to && !n.soon ? (
-            <NavLink key={n.label} to={n.to} end className={({ isActive }) => cx(
+            <NavLink key={n.label} to={n.to} end={n.to === base} className={({ isActive }) => cx(
               'flex items-center gap-3 h-9 px-2.5 rounded-lg text-[13.5px] [&_svg]:size-4.5 transition-colors',
               isActive ? 'bg-accent-soft text-text font-medium [&_svg]:text-accent-text' : 'text-muted hover:text-text hover:bg-surface-3',
             )}>
@@ -102,6 +112,7 @@ export default function AppShell() {
         <main className="flex-1 overflow-y-auto">
           <Outlet context={{ org, session } satisfies ShellContext} />
         </main>
+        <Toaster />
       </div>
     </div>
   );
@@ -181,6 +192,20 @@ function VerifyBanner({ email }: { email: string }) {
         : resend.isError ? <span className="text-danger">{errorMessage(resend.error)}</span>
         : <Button variant="ghost" size="sm" loading={resend.isPending} onClick={() => resend.mutate()}>Resend email</Button>}
       {import.meta.env.DEV && <Link to="/dev/mailbox" target="_blank" className="text-accent-text hover:underline text-[12.5px]">Dev mailbox</Link>}
+    </div>
+  );
+}
+
+/** Socket-driven notices (removed from a room, knock answered) and a quiet "reconnecting" hint. */
+function Toaster() {
+  const toasts = useToasts();
+  const connected = useConnected();
+  const [grace, setGrace] = useState(true);
+  useEffect(() => { const t = setTimeout(() => setGrace(false), 8000); return () => clearTimeout(t); }, []);
+  return (
+    <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 pointer-events-none" aria-live="polite">
+      {!connected && !grace && <div className="rounded-lg bg-surface-2 border border-border px-3 py-1.5 text-[12px] text-muted shadow-lg">Reconnecting…</div>}
+      {toasts.map((t) => <div key={t.id} className="pointer-events-auto rounded-lg bg-surface-2 border border-border-strong px-3.5 py-2.5 text-[13px] shadow-2xl shadow-black/50 max-w-80">{t.text}</div>)}
     </div>
   );
 }

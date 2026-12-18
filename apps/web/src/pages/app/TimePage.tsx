@@ -1,5 +1,5 @@
 // Module 5 — weekly timesheet (FR-5.10), corrections (FR-5.9), forgotten-time requests (FR-5.8) and approvals.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Clock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router';
@@ -7,6 +7,7 @@ import { atLeast } from '@muster/shared/client';
 import { Dialog } from '../../components/overlays';
 import { hm } from '../../components/timer';
 import { Badge, Button, Card, CardHeader, cx, EmptyState, Field, Input, Notice, Select, Spinner } from '../../components/ui';
+import { zonedInstant } from '../../lib/tz';
 import { api, ApiError, errorMessage, unwrap } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { membersQuery, myTasksQuery, orgQuery } from '../../lib/queries';
@@ -95,7 +96,7 @@ function Week({ slug, me, role, memberId, week, onMember, onWeek }: {
     queryKey: ['org', slug, 'time', 'entries', memberId, w],
     enabled: !!w,
     queryFn: () => unwrap(api.o[':slug'].time.entries.$get({ param: { slug }, query: {
-      from: new Date(`${w}T00:00:00`).toISOString(), to: new Date(`${addDays(w!, 7)}T00:00:00`).toISOString(), ...(mine ? {} : { memberId }),
+      from: zonedInstant(w!, '00:00', sheet.data!.timezone).toISOString(), to: zonedInstant(addDays(w!, 7), '00:00', sheet.data!.timezone).toISOString(), ...(mine ? {} : { memberId }),
     } })),
   });
   const refresh = () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'org' && q.queryKey[1] === slug && (q.queryKey[2] === 'time' || q.queryKey[2] === 'task' || q.queryKey[2] === 'project') });
@@ -233,6 +234,7 @@ function ReasonDialog({ open, title, label, button, busy, onClose, onSubmit }: {
   open: boolean; title: string; label: string; button: string; busy: boolean; onClose: () => void; onSubmit: (text: string) => void;
 }) {
   const [text, setText] = useState('');
+  useEffect(() => { if (open) setText(''); }, [open]);
   return (
     <Dialog open={open} onClose={onClose} title={title}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); onSubmit(text.trim()); }}>
@@ -340,7 +342,7 @@ function MyRequests({ slug }: { slug: string }) {
           <li key={r.id} className="flex items-center gap-3 px-5 py-2.5 text-[13px]">
             <Badge tone={STATUS_TONE[r.status]} className="capitalize w-20 justify-center">{r.status}</Badge>
             <span className="w-52 shrink-0 tabular-nums text-muted whitespace-nowrap">{formatDate(r.requestedStart as unknown as string)}, {timeOf(r.requestedStart as unknown as string)}–{timeOf(r.requestedEnd as unknown as string)}</span>
-            <span className="min-w-0 flex-1 truncate"><span className="font-mono text-[12px] text-muted mr-2">{r.projectKey}-{r.number}</span>{r.reviewNote ? <span className="text-danger">{r.reviewNote}</span> : r.reason}</span>
+            <span className="min-w-0 flex-1 truncate"><span className="font-mono text-[12px] text-muted mr-2">{r.kind === 'task_time' ? `${r.projectKey}-${r.number}` : 'Workday fix'}</span>{r.reviewNote ? <span className="text-danger">{r.reviewNote}</span> : r.reason}</span>
             {r.status === 'pending' && <Button variant="ghost" size="sm" loading={withdraw.isPending && withdraw.variables === r.id} onClick={() => withdraw.mutate(r.id)}>Withdraw</Button>}
           </li>
         ))}
@@ -366,14 +368,14 @@ function Approvals({ slug, data, pending, onReview }: { slug: string; data: Appr
     <div className="space-y-5">
       {decide.isError && <Notice tone="danger">{errorMessage(decide.error)}</Notice>}
       <Card>
-        <CardHeader title="Time requests" description="Approving adds the time to the person’s week. Overlaps with recorded time are refused." />
+        <CardHeader title="Time requests" description="Approving adds the time to the person’s week (or, for a workday fix, sets that day’s clock-in and clock-out). Overlaps with recorded time are refused." />
         {!reqs.length ? <EmptyState icon={<Clock className="size-5" />} title="No requests waiting" /> : (
           <ul className="divide-y divide-border">
             {reqs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-[13px]">
                 <span className="font-medium w-36 truncate">{r.memberName}</span>
                 <span className="tabular-nums text-muted w-44">{formatDate(r.requestedStart as unknown as string)}, {timeOf(r.requestedStart as unknown as string)}–{timeOf(r.requestedEnd as unknown as string)}</span>
-                <span className="min-w-0 flex-1"><span className="font-mono text-[12px] text-muted mr-2">{r.projectKey}-{r.number}</span><span className="text-text/85">{r.reason}</span></span>
+                <span className="min-w-0 flex-1"><span className="font-mono text-[12px] text-muted mr-2">{r.kind === 'task_time' ? `${r.projectKey}-${r.number}` : 'Workday fix'}</span><span className="text-text/85">{r.reason}</span></span>
                 <span className="flex gap-1.5">
                   <Button size="sm" variant="secondary" onClick={() => setRejecting(r.id)}>Reject</Button>
                   <Button size="sm" loading={decide.isPending && decide.variables?.id === r.id && decide.variables.approve} onClick={() => decide.mutate({ id: r.id, approve: true })}>Approve</Button>

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { createInvitationSchema, grantableRoles, INVITE_TTL_DAYS, ROLE_LABEL, ROLE_RANK } from '@muster/shared';
 import type { AppEnv, Deps } from '../../context';
@@ -66,7 +66,7 @@ export const orgInvitationRoutes = (deps: Deps) =>
       if (email) {
         const [existing] = await deps.db.select({ id: memberships.id }).from(memberships)
           .innerJoin(users, eq(users.id, memberships.userId))
-          .where(and(eq(memberships.orgId, org.id), eq(users.email, email))).limit(1);
+          .where(and(eq(memberships.orgId, org.id), eq(users.email, email), ne(memberships.status, 'left'))).limit(1);
         if (existing) throw conflict('This person is already a member', { email: 'Already a member' });
       }
 
@@ -147,6 +147,14 @@ export const publicInvitationRoutes = (deps: Deps) =>
           tx.select({ name: organizations.name, slug: organizations.slug }).from(organizations).where(eq(organizations.id, inv.orgId)).limit(1),
         ]);
         if (!user || !org) throw notFound();
+        // BR-14 at accept time: the inviter must still be active, still allowed to grant this role and, for a
+        // Supervisor, still lead the team. A removed or demoted Admin's old links stop working.
+        const [inviter] = await tx.select({ role: memberships.role, status: memberships.status }).from(memberships).where(eq(memberships.id, inv.invitedBy)).limit(1);
+        const leadOk = !inv.teamId || inviter?.role !== 'supervisor'
+          || (await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.id, inv.teamId), eq(teams.leadId, inv.invitedBy))).limit(1)).length > 0;
+        if (!inviter || inviter.status !== 'active' || !grantableRoles(inviter.role).includes(inv.role) || !leadOk) {
+          throw new AppError(404, 'TOKEN_INVALID', 'This invitation is no longer valid. Ask for a new one.');
+        }
         if (inv.kind === 'email' && inv.email !== user.email) {
           throw forbidden(`This invitation was sent to ${maskEmail(inv.email!)}. Sign in with that email to accept it.`);
         }
@@ -154,9 +162,12 @@ export const publicInvitationRoutes = (deps: Deps) =>
         const [existing] = await tx.select({ id: memberships.id, status: memberships.status }).from(memberships)
           .where(and(eq(memberships.orgId, inv.orgId), eq(memberships.userId, userId))).limit(1);
         if (existing?.status === 'active') return { org, alreadyMember: true };
-        if (existing) throw forbidden('Your membership in this organization is suspended. Ask an admin to restore it.');
+        if (existing?.status === 'suspended') throw forbidden('Your membership in this organization is suspended. Ask an admin to restore it.');
 
-        const [joined] = await tx.insert(memberships).values({ orgId: inv.orgId, userId, role: inv.role }).returning({ id: memberships.id });
+        // Someone who left (or was removed) comes back on the new invitation's terms; the row is reused (one per user and org).
+        const [joined] = existing
+          ? await tx.update(memberships).set({ status: 'active', role: inv.role, reportsToId: null, joinedAt: now }).where(eq(memberships.id, existing.id)).returning({ id: memberships.id })
+          : await tx.insert(memberships).values({ orgId: inv.orgId, userId, role: inv.role }).returning({ id: memberships.id });
         if (inv.teamId) await tx.insert(teamMembers).values({ teamId: inv.teamId, membershipId: joined!.id }).onConflictDoNothing();
         await tx.update(invitations).set({
           useCount: sql`${invitations.useCount} + 1`,
