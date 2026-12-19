@@ -14,6 +14,7 @@ import { requireAuth, requireMember } from '../../middleware/auth';
 import { scopeOf } from '../members/scope';
 import { canManageProject } from '../projects/routes';
 import { OPEN_BUG_STATUSES, releaseIfClear } from '../tasks/engine';
+import { bugPayload, notify, notifyTurn } from '../notifications/service';
 
 type Me = MemberCtx['membership'];
 type Bug = typeof bugReports.$inferSelect;
@@ -120,6 +121,11 @@ export const bugRoutes = (deps: Deps) => {
       await audit(tx, { orgId: org.id, actorId: membership.id, action: `bug.${action}`, entityType: 'bug', entityId: bug.id,
         changes: { number: bug.number, from: bug.status, to: updated!.status, ...details } });
       const released = updated!.status === 'verified' || updated!.status === 'closed' ? await releaseIfClear(tx, org.id, bug.taskId) : null;
+      if (released?.advanced) await notifyTurn(tx, deps.hub, bug.taskId, membership.id, 'advance');
+      // FR-12.1: the reporter hears a fix is ready to verify; the fixer hears it was verified or reopened.
+      const who = action === 'fix' ? bug.raisedBy : action === 'verify' || action === 'reopen' ? updated!.assignedTo : null;
+      const type = action === 'fix' ? 'bug_fixed' as const : action === 'verify' ? 'bug_verified' as const : 'bug_reopened' as const;
+      if (who) await notify(tx, deps.hub, { orgId: org.id, to: [who], type, entityType: 'bug', entityId: bug.id, actorId: membership.id, payload: { ...(await bugPayload(tx, updated!)), ...(details?.reason ? { reason: details.reason } : {}) } });
       return { bug: updated!, taskMoved: released?.advanced ?? false };
     });
   }
@@ -167,6 +173,8 @@ export const bugRoutes = (deps: Deps) => {
           severity: body.severity, foundInStageId: role.task.currentStageId, raisedBy: membership.id, assignedTo,
         }).returning();
         await audit(tx, { orgId: org.id, actorId: membership.id, action: 'bug.raised', entityType: 'bug', entityId: b!.id, changes: { number: b!.number, taskId: b!.taskId, severity: b!.severity, assignedTo } });
+        await notify(tx, deps.hub, { orgId: org.id, to: [assignedTo], type: 'bug_assigned', entityType: 'bug', entityId: b!.id, actorId: membership.id,
+          payload: { ...(await bugPayload(tx, b!)), severity: b!.severity }, urgent: b!.severity === 'critical' });
         return b!;
       });
       return c.json({ bug }, 201);
@@ -198,6 +206,7 @@ export const bugRoutes = (deps: Deps) => {
         const [u] = await tx.update(bugReports).set({ ...fields, ...(assignedTo !== undefined ? { assignedTo } : {}), updatedAt: new Date() }).where(eq(bugReports.id, b.id)).returning();
         if (assignedTo !== undefined && assignedTo !== b.assignedTo) {
           await audit(tx, { orgId: org.id, actorId: membership.id, action: 'bug.assigned', entityType: 'bug', entityId: b.id, changes: { number: b.number, from: b.assignedTo, to: assignedTo } });
+          await notify(tx, deps.hub, { orgId: org.id, to: [assignedTo], type: 'bug_assigned', entityType: 'bug', entityId: b.id, actorId: membership.id, payload: { ...(await bugPayload(tx, u!)), severity: u!.severity } });
         }
         return u!;
       });

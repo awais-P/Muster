@@ -5,6 +5,7 @@ import { openDatabase } from './db/client';
 import { loadConfig } from './env';
 import { memoryMailer } from './lib/mailer';
 import { runDayEnd } from './modules/attendance/service';
+import { pruneNotifications } from './modules/notifications/service';
 import { loadRevokedSessions } from './modules/auth/service';
 import { startPresence } from './modules/presence/service';
 import { runTimerJobs } from './modules/time/service';
@@ -36,10 +37,12 @@ const stopPresence = startPresence(database.db, hub);
 
 // FR-5.6 "Still working?" prompts, missed check-ins and the max-hours stop; FR-10.3 day-end close.
 // Idempotent, so a skipped or doubled tick is harmless.
+let ticks = 0;
 const timerJobs = setInterval(() => {
   runTimerJobs(database.db)
     .then((r) => { for (const [m, orgId] of r.touched) { hub.emit(`user:${m}`, 'timer'); hub.touch(orgId, m); } })
     .then(() => runDayEnd(database.db, hub))
+    .then(() => (++ticks % 60 === 1 ? pruneNotifications(database.db) : undefined))
     .catch((err) => console.error('jobs failed', err));
 }, 60_000);
 timerJobs.unref();

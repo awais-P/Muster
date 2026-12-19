@@ -16,6 +16,7 @@ import { requireAuth, requireMember } from '../../middleware/auth';
 import { inScope, scopeOf } from '../members/scope';
 import { applyWorkdayCorrection } from '../attendance/service';
 import { addToTotals, assertManualAllowed, startTimer, stopForMember } from './service';
+import { notify, reviewersOf } from '../notifications/service';
 
 type Me = MemberCtx['membership'];
 const REQUEST_WINDOW_DAYS = 14;
@@ -195,6 +196,8 @@ export const timeRoutes = (deps: Deps) => {
       if (!t) throw badRequest('Pick a task you were assigned to', { taskId: 'Pick a task you were assigned to' });
       await assertWeekOpen(db, membership.id, await orgTz(db, org.id), start);
       const [r] = await db.insert(timeRequests).values({ orgId: org.id, membershipId: membership.id, taskId: t.id, requestedStart: start, requestedEnd: end, reason: body.reason }).returning();
+      await notify(db, hub, { orgId: org.id, to: await reviewersOf(db, org.id, membership.id), type: 'time_request_new', entityType: 'time_request', entityId: r!.id, actorId: membership.id,
+        payload: { kind: 'task_time', start: r!.requestedStart, end: r!.requestedEnd } });
       return c.json({ request: r! }, 201);
     })
     .get('/requests', async (c) => {
@@ -241,6 +244,8 @@ export const timeRoutes = (deps: Deps) => {
           .where(eq(timeRequests.id, r.id));
         await audit(tx, { orgId: org.id, actorId: membership.id, action: approve ? 'time.request_approved' : 'time.request_rejected', entityType: 'time', entityId: r.id,
           changes: { kind: r.kind, memberId: r.membershipId, start: r.requestedStart, end: r.requestedEnd, note } });
+        await notify(tx, hub, { orgId: org.id, to: [r.membershipId], type: 'time_request_reviewed', entityType: 'time_request', entityId: r.id, actorId: membership.id,
+          payload: { kind: r.kind, status: approve ? 'approved' : 'rejected', start: r.requestedStart, end: r.requestedEnd, ...(note ? { note } : {}) } });
         return { status: approve ? 'approved' : 'rejected', timeEntryId };
       }).catch(overlapToConflict);
       return c.json(result);
@@ -287,8 +292,10 @@ export const timeRoutes = (deps: Deps) => {
       if (week > await weekStart(db, tz, null)) throw badRequest('This week has not started yet');
       const [s] = await db.select().from(timesheets).where(and(eq(timesheets.membershipId, membership.id), eq(timesheets.periodStart, week))).limit(1);
       if (s?.status === 'submitted' || s?.status === 'approved') throw conflict(`This week is already ${s.status}`);
-      await db.insert(timesheets).values({ orgId: org.id, membershipId: membership.id, periodStart: week, status: 'submitted', submittedAt: new Date() })
-        .onConflictDoUpdate({ target: [timesheets.membershipId, timesheets.periodStart], set: { status: 'submitted', submittedAt: new Date(), reviewedBy: null, reviewedAt: null, reviewNote: null } });
+      const [sheet] = await db.insert(timesheets).values({ orgId: org.id, membershipId: membership.id, periodStart: week, status: 'submitted', submittedAt: new Date() })
+        .onConflictDoUpdate({ target: [timesheets.membershipId, timesheets.periodStart], set: { status: 'submitted', submittedAt: new Date(), reviewedBy: null, reviewedAt: null, reviewNote: null } })
+        .returning({ id: timesheets.id });
+      await notify(db, hub, { orgId: org.id, to: await reviewersOf(db, org.id, membership.id), type: 'timesheet_submitted', entityType: 'timesheet', entityId: sheet!.id, actorId: membership.id, payload: { week } });
       return c.json({ week, status: 'submitted' });
     })
     .post('/timesheet/decide', validate('json', decideWeekSchema), async (c) => {
@@ -304,6 +311,7 @@ export const timeRoutes = (deps: Deps) => {
         .where(and(eq(timesheets.orgId, org.id), eq(timesheets.membershipId, memberId), eq(timesheets.periodStart, week), eq(timesheets.status, 'submitted'))).returning({ id: timesheets.id });
       if (!done.length) throw conflict('This week has not been submitted');
       await audit(db, { orgId: org.id, actorId: membership.id, action: `time.week_${status}`, entityType: 'time', entityId: done[0]!.id, changes: { memberId, week, note } });
+      await notify(db, hub, { orgId: org.id, to: [memberId], type: 'timesheet_reviewed', entityType: 'timesheet', entityId: done[0]!.id, actorId: membership.id, payload: { week, status, ...(note ? { note } : {}) } });
       return c.json({ week, status });
     })
     .post('/timesheet/reopen', validate('json', reopenWeekSchema), async (c) => {

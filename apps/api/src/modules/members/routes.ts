@@ -11,6 +11,7 @@ import { requireAuth, requireMember } from '../../middleware/auth';
 import { inScope, scopeOf, wouldCreateCycle } from './scope';
 import { stopForMember } from '../time/service';
 import { endWorkdayFor } from '../attendance/service';
+import { notify } from '../notifications/service';
 
 type Target = { id: string; role: Role; status: string; userId: string };
 
@@ -138,6 +139,7 @@ export const memberRoutes = (deps: Deps) => {
         if (Object.keys(changes).length) {
           await audit(tx, { orgId: org.id, actorId: actor.id, action: 'member.updated', entityType: 'member', entityId: target.id, changes });
         }
+        if (changes.role) await notify(tx, deps.hub, { orgId: org.id, to: [target.id], type: 'role_changed', entityType: 'member', entityId: target.id, actorId: actor.id, payload: changes.role as Record<string, unknown> });
         return row!;
       });
       // A new role changes what the live connection may watch: make it reconnect and re-check.

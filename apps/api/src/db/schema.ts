@@ -525,3 +525,32 @@ export const holidays = pgTable('holidays', {
   holidayDate: date({ mode: 'string' }).notNull(),
   name: varchar({ length: 80 }).notNull(),
 }, (t) => [uniqueIndex('holidays_org_date_uq').on(t.orgId, t.holidayDate)]);
+
+// ── Module 12: notifications ──
+/** FR-12.2 inbox. `deliver_at` is later than `created_at` when it was held for Do not disturb (FR-12.5). */
+export const notifications = pgTable('notifications', {
+  id: id(),
+  orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  recipientId: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
+  type: varchar({ length: 40 }).notNull(),
+  entityType: varchar({ length: 20 }).notNull(),
+  entityId: uuid().notNull(),
+  actorId: uuid().references(() => memberships.id, { onDelete: 'set null' }),
+  payload: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  readAt: ts(),
+  deliverAt: ts().notNull().defaultNow(),
+  createdAt: createdAt(),
+}, (t) => [
+  index('notifications_inbox_idx').on(t.recipientId, t.deliverAt),
+  index('notifications_unread_idx').on(t.recipientId).where(sql`${t.readAt} IS NULL`),
+  index('notifications_created_idx').on(t.createdAt),
+]);
+
+/** FR-12.4 per-type channel choices; no row = defaults (in-app on, email off). */
+export const notificationPrefs = pgTable('notification_prefs', {
+  membershipId: uuid().notNull().references(() => memberships.id, { onDelete: 'cascade' }),
+  type: varchar({ length: 40 }).notNull(),
+  inApp: boolean().notNull().default(true),
+  email: boolean().notNull().default(false),
+  push: boolean().notNull().default(false),
+}, (t) => [primaryKey({ columns: [t.membershipId, t.type] })]);

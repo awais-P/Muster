@@ -9,6 +9,7 @@ import { LogoMark } from '../../components/brand';
 import { Menu, MenuItem } from '../../components/overlays';
 import { ClockWidget } from '../../components/attendance';
 import { StatusMenu } from '../../components/presence';
+import { NotificationBell } from '../../components/notifications';
 import { TimerPill } from '../../components/timer';
 import { Avatar, Badge, Button, cx, FullPageSpinner } from '../../components/ui';
 import { api, errorMessage, setAccessToken, unwrap } from '../../lib/api';
@@ -63,7 +64,10 @@ export default function AppShell() {
   const sidebar = (
     <div className="h-full flex flex-col bg-surface-1 border-r border-border">
       <div className="p-3 border-b border-border space-y-2">
-        <OrgSwitcher current={org} orgs={session.organizations} />
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 min-w-0"><OrgSwitcher current={org} orgs={session.organizations} /></div>
+          <div className="hidden md:block"><NotificationBell slug={org.slug} /></div>
+        </div>
         <TimerPill slug={org.slug} />
         <ClockWidget slug={org.slug} />
         <StatusMenu slug={org.slug} me={org.membershipId} />
@@ -106,7 +110,8 @@ export default function AppShell() {
           </button>
           <LogoMark size={24} />
           <span className="font-medium truncate flex-1">{org.name}</span>
-          <div className="max-w-[55%]"><TimerPill slug={org.slug} compact /></div>
+          <div className="max-w-[45%]"><TimerPill slug={org.slug} compact /></div>
+          <NotificationBell slug={org.slug} align="right" />
         </header>
         {!session.user.emailVerified && <VerifyBanner email={session.user.email} />}
         <main className="flex-1 overflow-y-auto">

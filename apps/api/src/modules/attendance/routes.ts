@@ -12,6 +12,7 @@ import { validate } from '../../lib/validate';
 import { requireAuth, requireMember } from '../../middleware/auth';
 import { inScope, scopeOf } from '../members/scope';
 import { attendanceReport, clockIn, clockOut, orgHours, startBreak, stopBreak } from './service';
+import { notify, reviewersOf } from '../notifications/service';
 
 const CORRECTION_WINDOW_DAYS = 14;
 
@@ -113,6 +114,8 @@ export const attendanceRoutes = (deps: Deps) => {
       const [r] = await db.insert(timeRequests).values({
         orgId: org.id, membershipId: membership.id, kind: s ? 'clock_out' : 'clock_in', requestedStart: start, requestedEnd: end, reason: b.reason,
       }).returning();
+      await notify(db, deps.hub, { orgId: org.id, to: await reviewersOf(db, org.id, membership.id), type: 'time_request_new', entityType: 'time_request', entityId: r!.id, actorId: membership.id,
+        payload: { kind: r!.kind, date: b.date, start: r!.requestedStart, end: r!.requestedEnd } });
       return c.json({ request: r! }, 201);
     })
 

@@ -180,3 +180,8 @@ How to apply it:
 | 2026-12-19 | Suspend/remove/role change cuts live sockets; revoked sessions are swept every 30 s | Real-time access follows the same rules as HTTP |
 | 2026-12-19 | Pipeline stages with work history cannot be removed (copy the pipeline instead) | Assignment history and per-person time must survive |
 | 2026-12-19 | Wall-clock inputs in the web app use the org time zone (`lib/tz.ts`), never the browser's | A laptop on another zone must not shift attendance or roll call |
+| 2026-12-19 | Notifications are created only through `notify()` inside the caller's transaction; the live push waits 300 ms so it lands after commit | One place for preferences and DND; a rolled-back change never notifies |
+| 2026-12-19 | DND is stored as a later `deliver_at` instead of a queue; ending DND early moves held rows to now | No extra job or table; the inbox query just filters `deliver_at <= now()` |
+| 2026-12-19 | Critical bugs pass through DND like urgent task assignments | The spec names urgent assignments; a critical bug is the same level of "stop what you're doing" |
+| 2026-12-19 | Email preference is stored now but no email is sent until the real email provider is set up | $0 budget: the digest ships with the pilot checklist |
+| 2026-12-19 | `Dialog` ignores a native `close` event if the dialog is open again | React StrictMode's double mount closed dialogs that mount already open |

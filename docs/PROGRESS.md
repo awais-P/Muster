@@ -12,7 +12,7 @@ _Last updated: 2026-12-19_
 
 ## Current focus
 
-Modules 1–10 are built and tested (Module 7 now live over sockets). A cross-module bug audit was done on 2026-12-19 (see "Audit 2026-12-19"). **Next: basic notifications (Module 12), then the pilot checklist.**
+Modules 1–10 and 12 are built and tested; Phase 1 is complete. A cross-module bug audit was done on 2026-12-19 (see "Audit 2026-12-19"). **Next: the pilot checklist and the org settings page.**
 
 ## Phases
 
@@ -32,17 +32,17 @@ Modules 1–10 are built and tested (Module 7 now live over sockets). A cross-mo
 | # | Module | Status |
 |---|---|---|
 | 1 | Organization, Authentication and Onboarding | ✅ (Google sign-in ⏸) |
-| 2 | Roles, Teams and Hierarchy | ✅ (role-change notifications wait for Module 12) |
+| 2 | Roles, Teams and Hierarchy | ✅ |
 | 3 | Projects and Task Management | ✅ core (attachments, bulk actions, Ctrl+K deferred) |
 | 4 | Workflow Pipeline Engine | ✅ |
 | 5 | Time Tracking | ✅ (disconnect pause and day-end stop now wired) |
-| 6 | Bug Reports (BTR) | ✅ (attachments wait for object storage; fixer notifications for Module 12) |
+| 6 | Bug Reports (BTR) | ✅ (attachments wait for object storage) |
 | 7 | Supervisor Dashboard and Live Board | ✅ v1 + presence, clock-in, late alerts, socket push (date-range metrics in Phase 4) |
 | 8 | Rooms and Access Control | ✅ (voice/video in rooms waits for Module 11) |
 | 9 | Presence and Status | ✅ ("In a meeting" waits for Module 11; presence state is in memory — Redis when we run more than one API process) |
 | 10 | Roll Call and Attendance | ✅ (leave/time-off requests not in scope v1) |
 | 11 | Meetings | ⬜ |
-| 12 | Notifications and Activity | ⬜ |
+| 12 | Notifications and Activity | ✅ basic: bell, inbox, preferences, DND hold (email digest, push and activity feed deferred) |
 | 13 | Performance Insights and Reports | ⬜ |
 | 14 | Administration, Audit and Data Import | ⬜ |
 
@@ -88,7 +88,7 @@ Also built: `GET /o/:slug/members` + Members page (read-only list; role changes 
 | FR | Requirement | Status | Where (API / UI) |
 |---|---|---|---|
 | FR-2.1 | Four roles, one Owner, ownership transfer to an Admin | ✅ | `POST /o/:slug/members/transfer-ownership` · Members → manage menu |
-| FR-2.2 | Owner/Admin change roles; Admins never change Owner/Admins; audited | ✅ (member notification ⏸ Module 12) | `PATCH /o/:slug/members/:id` · `MemberMenu` |
+| FR-2.2 | Owner/Admin change roles; Admins never change Owner/Admins; audited | ✅ (the member is notified) | `PATCH /o/:slug/members/:id` · `MemberMenu` |
 | FR-2.3 | Teams with a lead; Admins manage all, leads manage their members | ✅ | `GET/POST/PATCH/DELETE /o/:slug/teams`, `POST/DELETE /teams/:id/members` · `TeamsPage` |
 | FR-2.4 | Reporting line; manager must be Supervisor+; no loops | ✅ | `PATCH /members/:id {reportsToId}` (recursive cycle check) · "Set manager…" |
 | FR-2.5 | Supervisor scope = reporting subtree + teams led, server-side | ✅ | `modules/members/scope.ts` (`scopeOf`) · `inScope` flag in members list |
@@ -112,7 +112,7 @@ Also: invitations can target a team (`invitations.team_id`); supervisors must in
 | FR-3.6 | Board + My tasks | ✅ | `BoardView`, `GET /my-tasks` · `MyTasksPage` |
 | FR-3.7 | Search (words, ERP-42, CRF #) + filters | ✅ | `GET /projects/:key/tasks?q&stageId&assigneeId&priority…` (GIN tsvector) |
 | FR-3.8 | Task detail | ✅ | `GET/PATCH /tasks/:id` (optimistic `version`) · `TaskPanel` |
-| FR-3.9 | Comments (+ attachments, @mentions) | ✅ comments · ⏸ attachments (needs storage) · ⏸ mention notifications (Module 12) | `POST/DELETE /tasks/:id/comments` |
+| FR-3.9 | Comments (+ attachments, @mentions) | ✅ comments · ✅ @mention notifications · ⏸ attachments (needs storage) | `POST/DELETE /tasks/:id/comments` |
 | FR-3.10 | Bulk actions | ⏸ later | — |
 | FR-3.11 | Ctrl/Cmd + K command menu, single-key actions | ⏸ later | — |
 
@@ -175,6 +175,23 @@ Four independent reviews (Modules 1–2, 3–6, 7–10, web app) plus browser ch
 | 46 | Web | CSV exports open to formula injection (`=HYPERLINK…` names) | Cells starting with `= + - @` are neutralised |
 
 Not done (follow-up): several mutations still invalidate the whole org cache (`TaskPanel` refresh, `ProjectPage`, `MembersPage`, `useTimer`) — correct but refetches more than needed.
+
+## Module 12 detail — Notifications (basic, 2026-12-19)
+
+| Req | What | Status | Where |
+|---|---|---|---|
+| FR-12.1 | Triggers: task ready for you (assigned, passed/skipped to your stage, gate released), sent back (with reason), reopened; @mention in a comment; bug assigned / fixed (to reporter) / verified or reopened (to fixer); time request or workday fix (to reviewers) and its decision; week submitted (to reviewers) and approved/rejected; role changed | ✅ (meeting started waits for Module 11) | `modules/notifications/service.ts` (`notify`, `notifyTurn`, `notifyAssigned`, `reviewersOf`, `mentionedIn`), called from tasks, bugs, time, attendance and members routes |
+| FR-12.2 | In-app bell with unread badge and live push (`notification:new` socket event); inbox 30 per page; mark one or all read; removed after 90 days (hourly job) | ✅ | `GET /o/:slug/notifications`, `/unread`, `POST /read` · `components/notifications.tsx` (`NotificationBell`) in the sidebar and mobile header |
+| FR-12.3 | Email digest at 09:00 org time (opt-in) | ⏸ preference column stored; sending needs the real email provider (pilot checklist) | `notification_prefs.email` |
+| FR-12.4 | Per-type in-app/email preferences; assignment and send-back cannot be switched off in-app | ✅ | `GET/PUT /o/:slug/notifications/prefs` · `PrefsDialog` |
+| FR-12.5 | Do not disturb holds notifications (`deliver_at` = DND end) except urgent task assignments and critical bugs; ending DND early releases them | ✅ | `notify()` · `PUT /presence/status` |
+| FR-12.6 | Activity feed from the audit log | ⏸ Phase 2 | — |
+| FR-12.7 | Mobile push | ⏸ Phase 2 | — |
+
+- Schema: migration `0012_notifications.sql` (`notifications` with inbox + partial unread indexes, `notification_prefs`).
+- Mentions: `@Full Name`, or `@First` when that first name is unique among active members; the author is never notified.
+- Reviewers: the person's manager (`reports_to`) and the leads of their teams (Supervisor and above), else the Owner/Admins.
+- Tests: `apps/api/test/notifications.test.ts` (7).
 
 ## Module 8 detail — Rooms
 
@@ -301,7 +318,7 @@ apps/api/src/
   env.ts              config from env vars (all have dev defaults)
   db/schema.ts        Drizzle schema   db/client.ts  PGlite or Postgres   db/migrate.ts
   middleware/auth.ts  requireAuth (JWT, no DB hit), requireMember (org + role), clientIp
-  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|bugs|dashboard|rooms|presence|attendance|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
+  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|bugs|dashboard|rooms|presence|attendance|notifications|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
   lib/                ids (uuidv7), crypto, password (argon2id), errors, validate, rate-limit, mailer, tz (org time zone maths)
   realtime/           hub.ts (socket rooms, devices, knocks, debounced presence), socket.ts (Socket.io on the same HTTP server)
 apps/web/src/
@@ -315,6 +332,7 @@ apps/web/src/
   components/bugs.tsx  SeverityBadge, BugStatusBadge, BugCount, RaiseBugDialog, BugDialog
   components/presence.tsx  usePresence, PresenceDot/Avatar/Label, StatusMenu
   components/attendance.tsx ClockWidget (clock in/out, breaks)
+  components/notifications.tsx NotificationBell (badge, inbox, PrefsDialog)
   lib/realtime.ts     socket (lazy chunk), event → query invalidation, toasts, watchRoom
   pages/app/*         AppShell, HomePage, MembersPage, TeamsPage, AccountPage, CreateOrgPage,
                       ProjectsPage, ProjectPage (list/board), TaskPanel + TaskActions (pass/send back/timeline),
@@ -342,8 +360,7 @@ pnpm db:generate      # after changing apps/api/src/db/schema.ts → new SQL mig
 
 ## Next steps
 
-1. **Module 12 (basic) — notifications:** in-app bell + list; fixer told about new or reopened bugs, reviewer told about time requests and submitted weeks, assignee told about new assignments. Completes Phase 1.
-2. **Pilot checklist:** real email provider, Google sign-in, deploy to the Oracle Always Free VM, seed the team's real project.
-3. **Org settings page** — now needed: work days and hours, late grace, time zone, disconnect auto-pause, check-in interval, max hours, manual time (all are columns already; only the UI is missing).
-4. Then Module 11 (meetings, LiveKit), which also brings voice/video into rooms and the "In a meeting" presence state.
-5. Deferred: attachments (needs object storage), bulk actions, Ctrl+K menu, @mentions; leave requests; Redis for presence when running more than one API process.
+1. **Pilot checklist:** real email provider (then the FR-12.3 email digest), Google sign-in, deploy to the Oracle Always Free VM, seed the team's real project.
+2. **Org settings page** — now needed: work days and hours, late grace, time zone, disconnect auto-pause, check-in interval, max hours, manual time (all are columns already; only the UI is missing).
+3. Then Module 11 (meetings, LiveKit), which also brings voice/video into rooms, the "In a meeting" presence state and the "meeting started" notification.
+4. Deferred: attachments (needs object storage), bulk actions, Ctrl+K menu; notification activity feed and push (Phase 2); leave requests; Redis for presence when running more than one API process.

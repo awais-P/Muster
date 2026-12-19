@@ -69,7 +69,8 @@ export function Dialog({ open, onClose, title, description, children, width = 46
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} onClose={onClose} aria-labelledby={titleId}
+    // A "close" event that arrives after the dialog was shown again (StrictMode's mount → unmount → mount) is stale.
+    <dialog ref={ref} onClose={() => { if (!ref.current?.open) onClose(); }} aria-labelledby={titleId}
       onMouseDown={(e) => { downOnBackdrop.current = e.target === ref.current; }}
       onClick={(e) => { if (e.target === ref.current && downOnBackdrop.current) onClose(); }}
       className="m-auto rounded-2xl bg-surface-2 border border-border-strong text-text p-0 shadow-2xl shadow-black/70 backdrop:bg-black/70 backdrop:backdrop-blur-[2px] max-w-[calc(100vw-32px)]"

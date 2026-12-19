@@ -117,6 +117,8 @@ export function useRealtime(slug: string, qc: QueryClient) {
         soon(['org', slug, 'dashboard', 'board'], 1500);
       }),
       on('rooms:changed', () => { soon(['org', slug, 'rooms']); }),
+      on('notification:new', () => soon(['org', slug, 'notifications'], 50)),
+      on('notification:read', () => soon(['org', slug, 'notifications'], 50)),
       on('room:updated', (d: { roomId: string }) => soon(['org', slug, 'room', d.roomId])),
       on('room:knock', (d: { roomId: string }) => soon(['org', slug, 'room', d.roomId])),
       on('room:message', (d: { roomId: string }) => soon(['org', slug, 'room', d.roomId, 'messages'], 100)),
@@ -127,7 +129,7 @@ export function useRealtime(slug: string, qc: QueryClient) {
       }),
       on('timer', () => soon(['org', slug, 'timer'], 50)),
       on('attendance', () => soon(['org', slug, 'attendance'], 50)),
-      on('connected', () => { soon(['org', slug, 'presence']); soon(['org', slug, 'rooms']); soon(['org', slug, 'timer']); }),
+      on('connected', () => { soon(['org', slug, 'presence']); soon(['org', slug, 'rooms']); soon(['org', slug, 'timer']); soon(['org', slug, 'notifications']); }),
     ];
     return () => { offs.forEach((o) => o()); stopActivity(); timers.forEach(clearTimeout); };
   }, [slug, qc]);

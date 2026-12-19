@@ -12,6 +12,7 @@ import { stagesOf } from '../projects/pipelines';
 import { cancelTask, loadForTransition, passStage, reopenTask, sendBack, skipStage } from './engine';
 import { assertCanManage, canManageProject, loadProject } from '../projects/routes';
 import { stopForAssignments } from '../time/service';
+import { mentionedIn, notify, notifyAssigned, notifyTurn, taskPayload } from '../notifications/service';
 
 const taskColumns = {
   id: tasks.id, number: tasks.number, externalRef: tasks.externalRef, title: tasks.title, priority: tasks.priority, status: tasks.status,
@@ -87,6 +88,7 @@ export const projectTaskRoutes = (deps: Deps) =>
         }).returning(taskColumns);
         if (first.defaultAssigneeId) {
           await tx.insert(taskAssignments).values({ taskId: t!.id, stageId: first.id, assigneeId: first.defaultAssigneeId, assignedBy: membership.id });
+          await notifyAssigned(tx, deps.hub, t!.id, first.id, [first.defaultAssigneeId], membership.id);
         }
         await audit(tx, { orgId: org.id, actorId: membership.id, action: 'task.created', entityType: 'task', entityId: t!.id, changes: { key: `${p.key}-${t!.number}` } });
         return t!;
@@ -215,6 +217,7 @@ export const taskRoutes = (deps: Deps) =>
           await tx.insert(taskAssignments).values(adding.map((assigneeId) => ({ taskId: t.id, stageId: stage.id, assigneeId, round, assignedBy: membership.id })));
         }
         await tx.update(tasks).set({ updatedAt: new Date(), version: sql`${tasks.version} + 1` }).where(eq(tasks.id, t.id));
+        await notifyAssigned(tx, deps.hub, t.id, stage.id, adding, membership.id);
         if (adding.length || removing.length) {
           await audit(tx, { orgId: org.id, actorId: membership.id, action: 'task.assigned', entityType: 'task', entityId: t.id, changes: { stageId: stage.id, added: adding, removed: removing.map((a) => a.assigneeId) } });
         }
@@ -226,18 +229,30 @@ export const taskRoutes = (deps: Deps) =>
     // FR-4.3 to 4.7: moving through the pipeline. Each runs in one transaction with the task row locked.
     .post('/:id/pass', async (c) => {
       const { org, membership } = c.var.member;
-      const result = await deps.db.transaction(async (tx) => passStage(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership));
+      const result = await deps.db.transaction(async (tx) => {
+        const r = await passStage(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership);
+        if (r.advanced) await notifyTurn(tx, deps.hub, c.req.param('id'), membership.id, 'advance');
+        return r;
+      });
       return c.json(result);
     })
     .post('/:id/send-back', validate('json', sendBackSchema), async (c) => {
       const { org, membership } = c.var.member;
       const { reason, toStageId } = c.req.valid('json');
-      const result = await deps.db.transaction(async (tx) => sendBack(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership, reason, toStageId));
+      const result = await deps.db.transaction(async (tx) => {
+        const r = await sendBack(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership, reason, toStageId);
+        await notifyTurn(tx, deps.hub, c.req.param('id'), membership.id, 'send_back', reason);
+        return r;
+      });
       return c.json(result);
     })
     .post('/:id/skip', validate('json', reasonSchema), async (c) => {
       const { org, membership } = c.var.member;
-      const result = await deps.db.transaction(async (tx) => skipStage(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership, c.req.valid('json').reason));
+      const result = await deps.db.transaction(async (tx) => {
+        const r = await skipStage(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership, c.req.valid('json').reason);
+        if (r.advanced) await notifyTurn(tx, deps.hub, c.req.param('id'), membership.id, 'advance');
+        return r;
+      });
       return c.json(result);
     })
     .post('/:id/cancel', validate('json', reasonSchema), async (c) => {
@@ -248,17 +263,30 @@ export const taskRoutes = (deps: Deps) =>
     .post('/:id/reopen', validate('json', reopenSchema), async (c) => {
       const { org, membership } = c.var.member;
       const { reason, toStageId } = c.req.valid('json');
-      const result = await deps.db.transaction(async (tx) => reopenTask(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership, reason, toStageId));
+      const result = await deps.db.transaction(async (tx) => {
+        const r = await reopenTask(tx, await loadForTransition(tx, org.id, c.req.param('id'), membership), membership, reason, toStageId);
+        await notifyTurn(tx, deps.hub, c.req.param('id'), membership.id, 'reopen', reason);
+        return r;
+      });
       return c.json(result);
     })
 
     .post('/:id/comments', validate('json', commentSchema), async (c) => {
       const { org, membership } = c.var.member;
-      const [t] = await deps.db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, c.req.param('id')), eq(tasks.orgId, org.id))).limit(1);
+      const [t] = await deps.db.select({ id: tasks.id, number: tasks.number, title: tasks.title, projectKey: projects.key }).from(tasks)
+        .innerJoin(projects, eq(projects.id, tasks.projectId)).where(and(eq(tasks.id, c.req.param('id')), eq(tasks.orgId, org.id))).limit(1);
       if (!t) throw notFound('Task not found');
-      const [comment] = await deps.db.insert(taskComments).values({ taskId: t.id, authorId: membership.id, body: c.req.valid('json').body })
-        .returning({ id: taskComments.id, body: taskComments.body, createdAt: taskComments.createdAt });
-      return c.json({ comment: comment! }, 201);
+      const body = c.req.valid('json').body;
+      const comment = await deps.db.transaction(async (tx) => {
+        const [cm] = await tx.insert(taskComments).values({ taskId: t.id, authorId: membership.id, body })
+          .returning({ id: taskComments.id, body: taskComments.body, createdAt: taskComments.createdAt });
+        // FR-3.9 / FR-12.1: @mentions notify the people named.
+        const named = await mentionedIn(tx, org.id, body);
+        await notify(tx, deps.hub, { orgId: org.id, to: named, type: 'mention', entityType: 'task', entityId: t.id, actorId: membership.id,
+          payload: taskPayload(t, { excerpt: body.length > 140 ? `${body.slice(0, 140)}…` : body }) });
+        return cm!;
+      });
+      return c.json({ comment }, 201);
     })
 
     .delete('/:id/comments/:commentId', async (c) => {

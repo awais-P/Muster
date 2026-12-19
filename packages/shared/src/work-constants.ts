@@ -64,3 +64,18 @@ export const DAY_STATUS_LABEL: Record<DayStatus, string> = {
 };
 /** FR-10.3: an open workday is closed this many hours after work_end. */
 export const DAY_END_AFTER_HOURS = 4;
+
+// ── Module 12: notifications ──
+export const NOTIFICATION_TYPES = [
+  'task_assigned', 'task_sent_back', 'mention', 'bug_assigned', 'bug_fixed', 'bug_verified', 'bug_reopened',
+  'time_request_new', 'time_request_reviewed', 'timesheet_submitted', 'timesheet_reviewed', 'role_changed',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+export const NOTIFICATION_LABEL: Record<NotificationType, string> = {
+  task_assigned: 'A task is ready for you', task_sent_back: 'A task is sent back to you', mention: 'Someone mentions you',
+  bug_assigned: 'A bug is assigned to you', bug_fixed: 'A bug you raised is fixed', bug_verified: 'Your fix is verified', bug_reopened: 'Your fix is reopened',
+  time_request_new: 'Time requests to review', time_request_reviewed: 'Your time requests are decided',
+  timesheet_submitted: 'Weeks submitted for review', timesheet_reviewed: 'Your week is approved or rejected', role_changed: 'Your role changes',
+};
+/** FR-12.4: these can never be switched off in-app. */
+export const NOTIFICATION_LOCKED: readonly NotificationType[] = ['task_assigned', 'task_sent_back'];
