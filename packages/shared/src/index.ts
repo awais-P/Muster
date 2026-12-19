@@ -11,3 +11,5 @@ export * from './bugs';
 export * from './rooms';
 export * from './attendance';
 export * from './notifications';
+export * from './insights';
+export * from './admin';

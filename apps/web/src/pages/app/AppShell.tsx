@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Bug, CalendarCheck, Check, ChevronsUpDown, Clock, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
+  Bug, CalendarCheck, ChartColumn, Check, ChevronsUpDown, Clock, DoorOpen, FolderKanban, Gauge, House, ListChecks, LogOut, Menu as MenuIcon, Plus, Settings, UserRound, Users, UsersRound, X,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
 import { atLeast, ROLE_LABEL, type Role } from '@muster/shared/client';
@@ -56,9 +56,10 @@ export default function AppShell() {
     { to: `${base}/time`, label: 'Time', icon: <Clock /> },
     { to: `${base}/rooms`, label: 'Rooms', icon: <DoorOpen /> },
     { to: `${base}/attendance`, label: 'Attendance', icon: <CalendarCheck /> },
+    { to: `${base}/insights`, label: 'Insights', icon: <ChartColumn /> },
     { to: `${base}/teams`, label: 'Teams', icon: <UsersRound /> },
     { to: `${base}/members`, label: 'Members', icon: <Users /> },
-    { label: 'Settings', icon: <Settings />, minRole: 'admin', soon: true },
+    { to: `${base}/settings`, label: 'Settings', icon: <Settings />, minRole: 'admin' },
   ];
 
   const sidebar = (
@@ -93,8 +94,8 @@ export default function AppShell() {
   );
 
   return (
-    <div className="h-full md:grid md:grid-cols-[252px_1fr]">
-      <aside className="hidden md:block h-full">{sidebar}</aside>
+    <div data-shell className="h-full md:grid md:grid-cols-[252px_1fr]">
+      <aside data-print-hide className="hidden md:block h-full">{sidebar}</aside>
 
       {navOpen && (
         <div className="md:hidden fixed inset-0 z-40 flex">
@@ -104,7 +105,7 @@ export default function AppShell() {
       )}
 
       <div className="h-full flex flex-col min-w-0">
-        <header className="md:hidden flex items-center gap-3 h-14 px-4 border-b border-border bg-surface-1">
+        <header data-print-hide className="md:hidden flex items-center gap-3 h-14 px-4 border-b border-border bg-surface-1">
           <button onClick={() => setNavOpen((o) => !o)} aria-label="Open menu" className="p-1.5 -ml-1.5 rounded-md text-muted hover:text-text">
             {navOpen ? <X className="size-5" /> : <MenuIcon className="size-5" />}
           </button>
@@ -113,7 +114,7 @@ export default function AppShell() {
           <div className="max-w-[45%]"><TimerPill slug={org.slug} compact /></div>
           <NotificationBell slug={org.slug} align="right" />
         </header>
-        {!session.user.emailVerified && <VerifyBanner email={session.user.email} />}
+        {!session.user.emailVerified && <div data-print-hide><VerifyBanner email={session.user.email} /></div>}
         <main className="flex-1 overflow-y-auto">
           <Outlet context={{ org, session } satisfies ShellContext} />
         </main>

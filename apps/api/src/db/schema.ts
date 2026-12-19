@@ -17,7 +17,8 @@ export const membershipStatus = pgEnum('membership_status', ['invited', 'active'
 export const inviteKind = pgEnum('invite_kind', ['email', 'link']);
 export const emailTokenPurpose = pgEnum('email_token_purpose', ['verify_email', 'reset_password']);
 
-export type OrgSettings = { checklistDismissed?: boolean };
+/** Feature switches and score weights (FR-14.1). Read with defaults: DEFAULT_SCORE_WEIGHTS, DEFAULT_RETENTION_MONTHS. */
+export type OrgSettings = { checklistDismissed?: boolean; scoreWeights?: Partial<Record<'output' | 'firstPassYield' | 'bugRate' | 'timeliness' | 'punctuality' | 'estimateAccuracy', number>>; retentionMonths?: number };
 
 export const organizations = pgTable('organizations', {
   id: id(),
@@ -143,7 +144,7 @@ export type Organization = typeof organizations.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type Invitation = typeof invitations.$inferSelect;
 
-// ── Audit trail (spec §3.9.5 activity_log). Append-only; the viewer arrives with Module 14. ──
+// ── Audit trail (spec §3.9.5 activity_log). Append-only: a trigger (migration 0014) refuses UPDATE and DELETE. ──
 export const activityLog = pgTable('activity_log', {
   id: bigint({ mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
   orgId: uuid().notNull().references(() => organizations.id, { onDelete: 'cascade' }),
@@ -463,6 +464,8 @@ export const roomAttendance = pgTable('room_attendance', {
   uniqueIndex('room_attendance_one_open_uq').on(t.membershipId).where(sql`${t.leftAt} IS NULL`),
   index('room_attendance_room_idx').on(t.roomId, t.joinedAt),
   index('room_attendance_member_idx').on(t.membershipId, t.joinedAt),
+  // FR-14.5 retention purge walks each organization's oldest visits.
+  index('room_attendance_org_idx').on(t.orgId, t.joinedAt),
   check('room_attendance_order', sql`${t.leftAt} IS NULL OR ${t.leftAt} >= ${t.joinedAt}`),
 ]);
 

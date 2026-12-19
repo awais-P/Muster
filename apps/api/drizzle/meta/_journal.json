@@ -92,6 +92,20 @@
       "when": 1797679994789,
       "tag": "0012_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797681270623,
+      "tag": "0013_retention_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797681272796,
+      "tag": "0014_audit_append_only",
+      "breakpoints": true
     }
   ]
 }

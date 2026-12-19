@@ -1,0 +1,1 @@
+CREATE INDEX "room_attendance_org_idx" ON "room_attendance" USING btree ("org_id","joined_at");

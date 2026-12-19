@@ -79,3 +79,17 @@ export const NOTIFICATION_LABEL: Record<NotificationType, string> = {
 };
 /** FR-12.4: these can never be switched off in-app. */
 export const NOTIFICATION_LOCKED: readonly NotificationType[] = ['task_assigned', 'task_sent_back'];
+
+// ── Module 13: scorecards (scope §3.8) ──
+export const SCORE_DIMENSIONS = ['output', 'firstPassYield', 'bugRate', 'timeliness', 'punctuality', 'estimateAccuracy'] as const;
+export type ScoreDimension = (typeof SCORE_DIMENSIONS)[number];
+export type ScoreWeights = Record<ScoreDimension, number>;
+/** Percent weights; estimate accuracy is shown only by default. */
+export const DEFAULT_SCORE_WEIGHTS: ScoreWeights = { output: 30, firstPassYield: 25, bugRate: 15, timeliness: 20, punctuality: 10, estimateAccuracy: 0 };
+export const SCORE_LABEL: Record<ScoreDimension, string> = {
+  output: 'Output', firstPassYield: 'First-pass yield', bugRate: 'Bug rate', timeliness: 'On time', punctuality: 'Punctuality', estimateAccuracy: 'Estimate accuracy',
+};
+/** BR-16: no score with fewer passed stages than this in the window. */
+export const MIN_PASSED_FOR_SCORE = 5;
+/** FR-14.5 default retention for presence and attendance logs. */
+export const DEFAULT_RETENTION_MONTHS = 12;

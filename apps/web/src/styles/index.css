@@ -48,3 +48,17 @@
       var(--color-bg);
   }
 }
+
+/* FR-13.6 "PDF": the browser's Print → Save as PDF. Light ink on white, no app chrome, full page height. */
+@media print {
+  :root {
+    --color-bg: #fff; --color-surface-1: #fff; --color-surface-2: #fff; --color-surface-3: #f3f2f7;
+    --color-border: #dddae6; --color-border-strong: #c9c5d6; --color-text: #15131c; --color-muted: #4a4658; --color-faint: #6b6679;
+    --color-accent: #6d3fd8; --color-accent-soft: #efe9fd; --color-accent-text: #5b30c2;
+  }
+  html, body, #root, [data-shell], [data-shell] > div { height: auto !important; background: #fff !important; }
+  [data-shell] { display: block !important; }
+  [data-shell] main { overflow: visible !important; }
+  [data-print-hide] { display: none !important; }
+  section, tr { break-inside: avoid; }
+}

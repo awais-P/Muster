@@ -9,6 +9,8 @@ import { attendanceRoutes } from './modules/attendance/routes';
 import { dashboardRoutes } from './modules/dashboard/routes';
 import { presenceRoutes } from './modules/presence/routes';
 import { notificationRoutes } from './modules/notifications/routes';
+import { insightRoutes } from './modules/insights/routes';
+import { adminRoutes } from './modules/admin/routes';
 import { roomRoutes } from './modules/rooms/routes';
 import { authRoutes } from './modules/auth/routes';
 import { devRoutes } from './modules/dev/routes';
@@ -41,6 +43,8 @@ export function createApp(deps: Deps) {
     .route('/o/:slug/presence', presenceRoutes(deps))
     .route('/o/:slug/attendance', attendanceRoutes(deps))
     .route('/o/:slug/notifications', notificationRoutes(deps))
+    .route('/o/:slug/insights', insightRoutes(deps))
+    .route('/o/:slug/admin', adminRoutes(deps))
     .route('/o/:slug', orgScopedRoutes(deps))
     .route('/invitations', publicInvitationRoutes(deps))
     .route('/dev', devRoutes(deps));

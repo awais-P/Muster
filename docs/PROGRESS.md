@@ -12,7 +12,7 @@ _Last updated: 2026-12-19_
 
 ## Current focus
 
-Modules 1–10 and 12 are built and tested; Phase 1 is complete. A cross-module bug audit was done on 2026-12-19 (see "Audit 2026-12-19"). **Next: the pilot checklist and the org settings page.**
+Modules 1–10 and 12–14 are built and tested; only Module 11 (meetings) is left. A cross-module bug audit was done on 2026-12-19 (see "Audit 2026-12-19"). **Next: the pilot checklist, then Module 11.**
 
 ## Phases
 
@@ -43,8 +43,8 @@ Modules 1–10 and 12 are built and tested; Phase 1 is complete. A cross-module 
 | 10 | Roll Call and Attendance | ✅ (leave/time-off requests not in scope v1) |
 | 11 | Meetings | ⬜ |
 | 12 | Notifications and Activity | ✅ basic: bell, inbox, preferences, DND hold (email digest, push and activity feed deferred) |
-| 13 | Performance Insights and Reports | ⬜ |
-| 14 | Administration, Audit and Data Import | ⬜ |
+| 13 | Performance Insights and Reports | ✅ scorecards, rankings, team reports, CSV + print-to-PDF |
+| 14 | Administration, Audit and Data Import | ✅ settings, audit log (append-only), CSV import, export, retention, erase (billing is Phase 5) |
 
 ---
 
@@ -193,6 +193,35 @@ Not done (follow-up): several mutations still invalidate the whole org cache (`T
 - Reviewers: the person's manager (`reports_to`) and the leads of their teams (Supervisor and above), else the Owner/Admins.
 - Tests: `apps/api/test/notifications.test.ts` (7).
 
+## Module 13 detail — Performance insights (2026-12-19)
+
+| Req | What | Status | Where |
+|---|---|---|---|
+| FR-13.1 | Per-member scorecard over a rolling 30 days: output (passed stages sized by estimate, ½–16 h), first-pass yield, severity-weighted confirmed bugs per finished task, on-time rate, punctuality, estimate accuracy; tracked and attended hours as context only | ✅ | `modules/insights/service.ts` `scorecards()` · `GET /o/:slug/insights/scorecards` |
+| FR-13.2 | Composite Muster Score = weighted sum of percentiles, always with its breakdown; weights from org settings; none below 5 passed stages (BR-16) | ✅ | `weightsOf()`, `MIN_PASSED_FOR_SCORE` |
+| FR-13.3 | Ranking by score or any dimension inside comparison groups (same first team + same main stage kind), scope-limited; "top this week" = 7-day window | ✅ | `InsightsPage` → Ranking |
+| FR-13.4 | Members see their own card only, identical to their Supervisor's view | ✅ | `me` in the scorecards response (tested for equality) |
+| FR-13.5 | Team reports: weekly throughput and bugs, per-stage time in stage, rework rate (work sent back to the stage ÷ passed out of it) and send-backs raised | ✅ | `teamReport()` · `GET /insights/reports` (Supervisors: teams they lead; Admins: any or all) |
+| FR-13.6 | CSV export of scorecards and reports; PDF via the browser's print dialog (print stylesheet) | ✅ | `saveCsv`, `@media print` in `styles/index.css` |
+
+- Computed live from source tables (6 grouped queries, cached 60 s per org) instead of a `daily_member_stats` table; see decision log.
+- Imported spreadsheet work has no completion time and its synthetic transitions are ignored, so imports never inflate scores or throughput.
+- Tests: `apps/api/test/insights.test.ts` (8).
+
+## Module 14 detail — Administration (2026-12-19)
+
+| Req | What | Status | Where |
+|---|---|---|---|
+| FR-14.1 | Settings: name, time zone, work days/hours, grace, check-in interval, max timer hours, timer-only mode, disconnect auto-pause, score weights (sum 100), retention months; each change audited with from/to | ✅ (applies immediately) | `GET/PATCH /o/:slug/admin/settings` · Settings → General, Scoring, Data |
+| FR-14.2 | Searchable audit log (text, action, actor, type, dates; 50 per page); append-only enforced by DB triggers (UPDATE/DELETE/TRUNCATE refused) | ✅ | `GET /admin/audit` · migration `0014_audit_append_only.sql` · Settings → Audit log |
+| FR-14.3 | CSV import (file or paste; Google Sheets via Download → CSV): column mapping with Appendix A defaults, section rows, stage status columns, dry-run preview, manual matching of unknown names/stages/statuses, one transaction | ✅ | `POST /admin/import/:projectKey` · `components/admin/ImportWizard.tsx` |
+| FR-14.4 | Owner export: all org data as JSON, or one table as CSV; never secrets | ✅ (direct download, 1/min) | `GET /admin/export` · Settings → Data |
+| FR-14.5 | Hourly purge of work sessions/breaks and room attendance older than retention (default 12 months); erase a former member's personal data (typed-name confirm) | ✅ | `purgeRetention()`, `POST /admin/members/:id/erase` |
+| FR-14.6 | Plans and billing | ⏸ Phase 5 | — |
+
+- Migration `0013_retention_index.sql` adds `room_attendance(org_id, joined_at)` for the purge.
+- Not imported: bug-report (BTR) columns. Tests: `apps/api/test/admin.test.ts` (14).
+
 ## Module 8 detail — Rooms
 
 | Req | What | Status | Where |
@@ -318,7 +347,7 @@ apps/api/src/
   env.ts              config from env vars (all have dev defaults)
   db/schema.ts        Drizzle schema   db/client.ts  PGlite or Postgres   db/migrate.ts
   middleware/auth.ts  requireAuth (JWT, no DB hit), requireMember (org + role), clientIp
-  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|bugs|dashboard|rooms|presence|attendance|notifications|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
+  modules/auth|account|orgs|invitations|members|teams|projects|tasks|time|bugs|dashboard|rooms|presence|attendance|notifications|insights|admin|dev/   routes (+ service.ts, members/scope.ts, projects/pipelines.ts, tasks/engine.ts, time/service.ts)
   lib/                ids (uuidv7), crypto, password (argon2id), errors, validate, rate-limit, mailer, tz (org time zone maths)
   realtime/           hub.ts (socket rooms, devices, knocks, debounced presence), socket.ts (Socket.io on the same HTTP server)
 apps/web/src/
@@ -333,12 +362,14 @@ apps/web/src/
   components/presence.tsx  usePresence, PresenceDot/Avatar/Label, StatusMenu
   components/attendance.tsx ClockWidget (clock in/out, breaks)
   components/notifications.tsx NotificationBell (badge, inbox, PrefsDialog)
+  components/admin/*  GeneralSettings, DataTab, ImportWizard, AuditLog, csv parser
   lib/realtime.ts     socket (lazy chunk), event → query invalidation, toasts, watchRoom
   pages/app/*         AppShell, HomePage, MembersPage, TeamsPage, AccountPage, CreateOrgPage,
                       ProjectsPage, ProjectPage (list/board), TaskPanel + TaskActions (pass/send back/timeline),
                       MyTasksPage, PipelinesPage, TimePage (week grid, entries, requests, approvals), BugsPage,
                       DashboardPage (alerts, live board, pipeline overview), MemberDashboardPage,
-                      RoomsPage, RoomPage (chat, roll call, knocks), AttendancePage (reports, corrections, holidays)
+                      RoomsPage, RoomPage (chat, roll call, knocks), AttendancePage (reports, corrections, holidays),
+                      InsightsPage (scorecards, ranking, team reports), SettingsPage (general, scoring, data, import, audit)
 packages/shared/src   roles, Zod schemas (index), zod-free browser entry (client.ts)
 ```
 
@@ -361,6 +392,5 @@ pnpm db:generate      # after changing apps/api/src/db/schema.ts → new SQL mig
 ## Next steps
 
 1. **Pilot checklist:** real email provider (then the FR-12.3 email digest), Google sign-in, deploy to the Oracle Always Free VM, seed the team's real project.
-2. **Org settings page** — now needed: work days and hours, late grace, time zone, disconnect auto-pause, check-in interval, max hours, manual time (all are columns already; only the UI is missing).
-3. Then Module 11 (meetings, LiveKit), which also brings voice/video into rooms, the "In a meeting" presence state and the "meeting started" notification.
-4. Deferred: attachments (needs object storage), bulk actions, Ctrl+K menu; notification activity feed and push (Phase 2); leave requests; Redis for presence when running more than one API process.
+2. Then Module 11 (meetings, LiveKit), which also brings voice/video into rooms, the "In a meeting" presence state and the "meeting started" notification.
+3. Deferred: attachments (needs object storage), bulk actions, Ctrl+K menu; notification activity feed and push (Phase 2); leave requests; billing (Phase 5); emailed export links and settings that apply from the next day (need the email provider / effective dating); Redis for presence when running more than one API process.

@@ -76,6 +76,8 @@ export const router = createBrowserRouter([
           { path: 'rooms', ...page(() => import('./pages/app/RoomsPage')) },
           { path: 'rooms/:id', ...page(() => import('./pages/app/RoomPage')) },
           { path: 'attendance', ...page(() => import('./pages/app/AttendancePage')) },
+          { path: 'insights', ...page(() => import('./pages/app/InsightsPage')) },
+          { path: 'settings', ...page(() => import('./pages/app/SettingsPage')) },
           { path: 'account', ...page(() => import('./pages/app/AccountPage')) },
         ],
       },

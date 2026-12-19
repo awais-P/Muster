@@ -185,3 +185,12 @@ How to apply it:
 | 2026-12-19 | Critical bugs pass through DND like urgent task assignments | The spec names urgent assignments; a critical bug is the same level of "stop what you're doing" |
 | 2026-12-19 | Email preference is stored now but no email is sent until the real email provider is set up | $0 budget: the digest ships with the pilot checklist |
 | 2026-12-19 | `Dialog` ignores a native `close` event if the dialog is open again | React StrictMode's double mount closed dialogs that mount already open |
+| 2026-12-19 | Scorecards are computed live from source tables (grouped queries, 60 s cache) instead of a `daily_member_stats` table | Pilot-size orgs make this cheap; a stats table plus rebuild job can come later without changing the API |
+| 2026-12-19 | Comparison group = first team + the stage kind a member passed most; percentiles only among members with ≥5 passed stages; no score with fewer than 2 comparable people | FR-13.3: never compare across teams or kinds of work; self view must equal the Supervisor's view |
+| 2026-12-19 | First-pass = the stage never got a later round; rework rate per stage = send-backs to it ÷ passes out of it | Uses the existing round counter; shows process bottlenecks at team level |
+| 2026-12-19 | "PDF" export is the browser's Print → Save as PDF with a light print stylesheet | $0 and no PDF library in the bundle |
+| 2026-12-19 | Settings changes apply immediately (spec: attendance from the next day) | Simpler; days already recorded keep their marks |
+| 2026-12-19 | Audit log is append-only through DB triggers, not role permissions; FK `SET NULL` and org-delete cascades are allowed | PGlite has no role setup; triggers work on both PGlite and Postgres |
+| 2026-12-19 | Data export is a direct download (1 per minute per org), not an emailed 24 h link | No email provider yet ($0) |
+| 2026-12-19 | Erasing a former member keeps aggregates and audit rows; renames the account only if it has no other active org | Append-only audit; a person may still work in another organization |
+| 2026-12-19 | Imported tasks and stages get no completion time, and import transitions are ignored by reports | A spreadsheet import must not inflate this week's output or throughput |

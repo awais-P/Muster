@@ -6,6 +6,7 @@ import { loadConfig } from './env';
 import { memoryMailer } from './lib/mailer';
 import { runDayEnd } from './modules/attendance/service';
 import { pruneNotifications } from './modules/notifications/service';
+import { purgeRetention } from './modules/admin/service';
 import { loadRevokedSessions } from './modules/auth/service';
 import { startPresence } from './modules/presence/service';
 import { runTimerJobs } from './modules/time/service';
@@ -42,7 +43,7 @@ const timerJobs = setInterval(() => {
   runTimerJobs(database.db)
     .then((r) => { for (const [m, orgId] of r.touched) { hub.emit(`user:${m}`, 'timer'); hub.touch(orgId, m); } })
     .then(() => runDayEnd(database.db, hub))
-    .then(() => (++ticks % 60 === 1 ? pruneNotifications(database.db) : undefined))
+    .then(() => (++ticks % 60 === 1 ? Promise.all([pruneNotifications(database.db), purgeRetention(database.db)]) : undefined)) // hourly: FR-12.2, FR-14.5
     .catch((err) => console.error('jobs failed', err));
 }, 60_000);
 timerJobs.unref();
